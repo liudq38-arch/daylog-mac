@@ -34,4 +34,7 @@ return {
     dinner = { at = "18:00", since = "16:30" },
   },
   remindHours = { 8, 23 },
+  -- nightly summary files (written by the 22:45 scheduled task)
+  summaryDir = os.getenv("HOME") .. "/Documents/每日记录",
+  summaryNotifyAfter = "22:30", -- notify once when tonight's file is written after this
 }

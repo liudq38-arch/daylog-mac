@@ -183,17 +183,6 @@ local function setPaused(p)
   end) end
 end
 
-local function openSummary()
-  local dir = os.getenv("HOME") .. "/Documents/每日记录"
-  local file = dir .. "/" .. today() .. ".md"
-  if hs.fs.attributes(file) then
-    hs.open(file)
-  else
-    hs.fs.mkdir(dir)
-    hs.open(dir)
-  end
-end
-
 local function buildMenu()
   local events = readEvents()
   local menu = {}
@@ -216,7 +205,9 @@ local function buildMenu()
     fn = function() setPaused(not shotPaused) end,
   }
   menu[#menu + 1] = { title = "-" }
-  menu[#menu + 1] = { title = "打开今天的小结", fn = openSummary }
+  local summary = require("daylog.summary")
+  menu[#menu + 1] = { title = "📖 打开今天的小结", fn = summary.openToday }
+  menu[#menu + 1] = { title = "📂 打开小结文件夹", fn = summary.openFolder }
   menu[#menu + 1] = { title = "打开数据文件夹", fn = function()
     local d = store.dayDir(today())
     if d then hs.open(d) end

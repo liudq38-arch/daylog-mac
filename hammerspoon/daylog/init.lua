@@ -6,6 +6,7 @@ function M.start()
     require("daylog.ui").start(reminders.onTap)
     require("daylog.tracker").start()
     reminders.start()
+    require("daylog.summary").start()
     print("[daylog] started")
   end)
   if not ok then print("[daylog] start failed: " .. tostring(err)) end

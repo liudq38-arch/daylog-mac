@@ -40,7 +40,7 @@ function truthy(v, msg)
 end
 
 -- test files (later tasks append their dofile lines here)
-local testFiles = { "test_core.lua", "test_store.lua", "test_ui.lua", "test_tracker.lua", "test_reminders.lua" }
+local testFiles = { "test_core.lua", "test_store.lua", "test_ui.lua", "test_tracker.lua", "test_reminders.lua", "test_summary.lua" }
 test("smoke: config loads", function()
   local cfg = require("daylog.config")
   eq(cfg.dayStartHour, 4)
