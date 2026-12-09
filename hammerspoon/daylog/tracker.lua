@@ -1,0 +1,195 @@
+-- tracker.lua: focus/idle/lock/sleep activity records and periodic screenshots.
+-- Every callback is pcall-wrapped: a tracker error must never break taps.
+local config = require("daylog.config")
+local core = require("daylog.core")
+local store = require("daylog.store")
+local ui = require("daylog.ui")
+
+local M = {}
+
+-- module-level so nothing is garbage collected
+local wf, cafWatcher, idleTimer, shotTimer, cleanupTimer
+local locked, asleep, idling = false, false, false
+local lastFocus -- { app=, title= } of last written focus record
+local warnedSnapshot = false
+local firstToday -- cached { day=, t= }
+
+local function safe(name, fn)
+  return function(...)
+    local ok, err = pcall(fn, ...)
+    if not ok then print("[daylog] tracker " .. name .. " error: " .. tostring(err)) end
+  end
+end
+
+local function today() return core.dayKey(os.time(), config.dayStartHour) end
+
+local function write(fields)
+  local now = os.time()
+  local day = core.dayKey(now, config.dayStartHour)
+  local rec = core.makeRecord(now, fields)
+  local ok = store.append(day, "activity", rec)
+  if ok and core.isActivityRecord(rec, config.ignoredFocusBundles)
+    and (not firstToday or firstToday.day ~= day) then firstToday = { day = day, t = now } end
+  return ok
+end
+
+function M.isActive()
+  return not locked and not asleep and hs.host.idleTime() < config.idleSeconds
+end
+
+function M.firstActiveToday()
+  local day = today()
+  if firstToday and firstToday.day == day then return firstToday.t end
+  local recs = store.read(day, "activity")
+  for _, r in ipairs(recs) do
+    if r.t and core.isActivityRecord(r, config.ignoredFocusBundles) then
+      firstToday = { day = day, t = r.t }
+      return r.t
+    end
+  end
+  return nil
+end
+
+-- Pure decision: state = {active, paused, napping, frontBundle}; -> ok, reason
+function M._shouldShoot(state, excluded)
+  if not state.active then return false, "inactive" end
+  if state.paused then return false, "paused" end
+  if state.napping then return false, "napping" end
+  if core.isExcluded(state.frontBundle, excluded) then
+    return false, "excluded app in front: " .. state.frontBundle
+  end
+  return true
+end
+
+local function recordFocus(win, retried)
+  if not win then return end
+  local app = win:application()
+  if not app then return end
+  local bundle = app:bundleID()
+  if core.isExcluded(bundle, config.ignoredFocusBundles) then
+    -- a banner/Spotlight stole focus: record what is really in front instead
+    -- (recordFocus skips it when it equals the last written focus)
+    if retried then return end
+    local front = hs.application.frontmostApplication()
+    local fw = hs.window.focusedWindow()
+    local real = (fw and fw:application() and not core.isExcluded(fw:application():bundleID(), config.ignoredFocusBundles)) and fw
+      or (front and not core.isExcluded(front:bundleID(), config.ignoredFocusBundles) and front:focusedWindow())
+    if real then recordFocus(real, true) end
+    return
+  end
+  local name = app:name() or ""
+  local title = core.isExcluded(bundle, config.excludedBundles) and "" or (win:title() or "")
+  if lastFocus and lastFocus.app == name and lastFocus.title == title then return end
+  if write({ type = "focus", app = name, bundle = bundle, title = title }) then
+    lastFocus = { app = name, title = title }
+  end
+end
+
+local function targetScreen()
+  local fw = hs.window.focusedWindow()
+  return (fw and fw:screen()) or hs.screen.mainScreen()
+end
+
+function M._shootNow()
+  local target = targetScreen()
+  if not target then return end
+  local ok = M._shouldShoot({
+    active = M.isActive(),
+    paused = ui.isShotPaused(),
+    napping = ui.isNapping(),
+    frontBundle = (function() local a = hs.application.frontmostApplication(); return a and a:bundleID() end)(),
+  }, config.excludedBundles)
+  if not ok then return end
+  local img = target:snapshot()
+  if not img then
+    if not warnedSnapshot then
+      warnedSnapshot = true
+      print("[daylog] snapshot failed: check Screen Recording permission")
+    end
+    return
+  end
+  local path = store.dayDir(today()) .. "/shots/" .. os.date("%H%M") .. ".jpg"
+  if hs.fs.attributes(path) then return end
+  if not img:saveToFile(path, "jpg") then
+    print("[daylog] snapshot save failed: " .. path)
+    return
+  end
+  -- NSImage:size() only changes point size; resample real pixels with sips
+  local w = tonumber((hs.execute('/usr/bin/sips -g pixelWidth "' .. path .. '" 2>/dev/null | /usr/bin/awk \'/pixelWidth/{print $2}\'')))
+  if w and w > config.shotMaxWidth then
+    hs.execute('/usr/bin/sips --resampleWidth ' .. config.shotMaxWidth .. ' "' .. path .. '" >/dev/null 2>&1')
+  end
+end
+
+local function checkIdle()
+  local idle = hs.host.idleTime()
+  if not idling and idle >= config.idleSeconds then
+    idling = true
+    write({ type = "idle_start" })
+  elseif idling and idle < config.idleSeconds then
+    idling = false
+    write({ type = "idle_end" })
+  end
+end
+
+-- write a pending idle_end right away (wake/unlock) so it precedes later records
+local function closeIdle()
+  if idling then idling = false; write({ type = "idle_end" }) end
+end
+
+local function seedIdling()
+  local recs = store.read(today(), "activity")
+  for i = #recs, 1, -1 do
+    local t = recs[i].type
+    if t == "idle_start" then return true end
+    if t == "idle_end" then return false end
+  end
+  return false
+end
+
+local function stopAll()
+  if wf then wf:unsubscribeAll(); wf = nil end
+  if cafWatcher then cafWatcher:stop(); cafWatcher = nil end
+  for _, t in ipairs({ idleTimer or false, shotTimer or false, cleanupTimer or false }) do
+    if t then t:stop() end
+  end
+  idleTimer, shotTimer, cleanupTimer = nil, nil, nil
+end
+
+local function cleanup() store.cleanupShots(os.time(), config.shotKeepDays) end
+
+function M.start()
+  stopAll()
+  locked, asleep, lastFocus = false, false, nil
+  idling = seedIdling()
+
+  local ev = hs.caffeinate.watcher
+  cafWatcher = hs.caffeinate.watcher.new(safe("caffeinate", function(e)
+    if e == ev.screensDidLock or e == ev.screensaverDidStart then
+      locked = true; write({ type = "lock" })
+    elseif e == ev.screensDidUnlock or e == ev.screensaverDidStop then
+      locked = false; write({ type = "unlock" }); closeIdle()
+    elseif e == ev.systemWillSleep then
+      asleep = true; write({ type = "sleep" })
+    elseif e == ev.systemDidWake then
+      asleep = false; write({ type = "wake" }); closeIdle()
+    end
+  end))
+  cafWatcher:start()
+
+  wf = hs.window.filter.new(true)
+  wf:subscribe(hs.window.filter.windowFocused, safe("focus", function(win) recordFocus(win) end))
+  wf:subscribe(hs.window.filter.windowTitleChanged, safe("title", function(win)
+    local fw = hs.window.focusedWindow()
+    if win and fw and win:id() == fw:id() then recordFocus(win) end
+  end))
+
+  idleTimer = hs.timer.doEvery(30, safe("idle", checkIdle))
+  shotTimer = hs.timer.new(config.shotIntervalMin * 60, safe("shot", M._shootNow))
+  shotTimer:setNextTrigger(60)
+  shotTimer:start()
+  cleanupTimer = hs.timer.doAt("04:05", "1d", safe("cleanup", cleanup))
+  safe("cleanup", cleanup)()
+end
+
+return M

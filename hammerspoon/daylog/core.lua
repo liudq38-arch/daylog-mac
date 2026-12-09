@@ -1,0 +1,165 @@
+-- Pure logic: no hs.* calls. Times are epoch seconds in the local timezone.
+local config = require("daylog.config")
+
+local M = {}
+
+function M.dayKey(t, dayStartHour)
+  return os.date("%Y-%m-%d", t - dayStartHour * 3600)
+end
+
+function M.isoTs(t)
+  local z = os.date("%z", t) -- e.g. +0800
+  return os.date("%Y-%m-%dT%H:%M:%S", t) .. z:sub(1, 3) .. ":" .. z:sub(4, 5)
+end
+
+function M.makeRecord(t, fields)
+  fields.ts = M.isoTs(t)
+  fields.t = t
+  return fields
+end
+
+function M.effectiveTaps(events)
+  local undone = {}
+  for _, e in ipairs(events) do
+    if e.type == "undo" and e.target_ts then undone[e.target_ts] = true end
+  end
+  local out = {}
+  for _, e in ipairs(events) do
+    if e.type == "tap" and not undone[e.ts] then out[#out + 1] = e end
+  end
+  return out
+end
+
+local function countsAsWater(kind)
+  for _, k in ipairs(config.countsAsWater) do
+    if k == kind then return true end
+  end
+  return false
+end
+
+-- effective taps that count as a drink (water, and refill: see config.countsAsWater)
+function M.waterTaps(events)
+  local out = {}
+  for _, e in ipairs(M.effectiveTaps(events)) do
+    if countsAsWater(e.kind) then out[#out + 1] = e end
+  end
+  return out
+end
+
+-- per-kind counts; `water` also includes refills (config.countsAsWater), `refill` stays its own count
+function M.counts(events)
+  local c = {}
+  for _, k in ipairs(config.kindOrder) do c[k] = 0 end
+  for _, e in ipairs(M.effectiveTaps(events)) do
+    if c[e.kind] and (e.kind ~= "nap" or e.phase == "start") then c[e.kind] = c[e.kind] + 1 end
+  end
+  c.water = #M.waterTaps(events)
+  return c
+end
+
+function M.lastWaterTap(events)
+  local last
+  for _, e in ipairs(M.waterTaps(events)) do
+    if not last or e.t > last then last = e.t end
+  end
+  return last
+end
+
+function M.lastTap(events, kind)
+  local last
+  for _, e in ipairs(M.effectiveTaps(events)) do
+    if e.kind == kind and (not last or e.t > last) then last = e.t end
+  end
+  return last
+end
+
+function M.lastUndoTarget(events)
+  local taps = M.effectiveTaps(events)
+  local last = taps[#taps]
+  return last and last.ts or nil
+end
+
+-- time of the first effective tap of `kind` today, or nil
+function M.onceDone(events, kind)
+  for _, e in ipairs(M.effectiveTaps(events)) do
+    if e.kind == kind then return e.t end
+  end
+  return nil
+end
+
+-- "none" | "sleeping" | "done", startT, endT
+function M.napState(events)
+  local startT, endT
+  for _, e in ipairs(M.effectiveTaps(events)) do
+    if e.kind == "nap" then
+      if e.phase == "start" and not startT then startT = e.t
+      elseif e.phase == "end" and startT and not endT then endT = e.t end
+    end
+  end
+  if not startT then return "none" end
+  if not endT then return "sleeping", startT end
+  return "done", startT, endT
+end
+
+-- an activity-type record means the user is back at the computer
+function M.isActivityRecord(r, ignoredBundles)
+  local t = r.type
+  if t == "focus" then return not M.isExcluded(r.bundle, ignoredBundles or {}) end
+  return t == "idle_end" or t == "unlock" or t == "wake"
+end
+
+-- true only while a nap is open, no activity record followed its start, and
+-- it began less than maxSeconds (default 3 h) ago
+function M.napActive(events, activityRecords, now, ignoredBundles, maxSeconds)
+  local state, startT = M.napState(events)
+  if state ~= "sleeping" then return false end
+  if now - startT >= (maxSeconds or 3 * 3600) then return false end
+  for _, r in ipairs(activityRecords or {}) do
+    if r.t and r.t > startT and M.isActivityRecord(r, ignoredBundles) then return false end
+  end
+  return true
+end
+
+function M.intervalDue(o)
+  local base = o.lastTap or o.firstActive
+  if not base then return false end
+  if o.now - base < o.interval * 60 then return false end
+  if o.lastReminder and o.now - o.lastReminder < o.repeat_ * 60 then return false end
+  return true
+end
+
+-- "HH:MM" on the same calendar day as `now`, as epoch seconds
+local function todayAt(now, hhmm)
+  local h, m = hhmm:match("^(%d+):(%d+)$")
+  local d = os.date("*t", now)
+  d.hour, d.min, d.sec = tonumber(h), tonumber(m), 0
+  return os.time(d)
+end
+
+function M.mealDue(o)
+  if o.lastMeal and o.lastMeal >= todayAt(o.now, o.since) then return false end
+  local sent = #(o.sentTimes or {})
+  local at = todayAt(o.now, o.at)
+  if sent == 0 then return o.now >= at end
+  if sent == 1 then
+    -- 30 min after the first reminder actually went out (not after `at`)
+    local first = math.min(table.unpack(o.sentTimes))
+    return o.now >= math.max(at, first) + 30 * 60
+  end
+  return false
+end
+
+function M.inRemindHours(now, startHour, endHour)
+  local h = tonumber(os.date("%H", now))
+  return h >= startHour and h < endHour
+end
+
+function M.isExcluded(bundleID, list)
+  if not bundleID then return false end
+  for _, b in ipairs(list) do
+    if b == bundleID then return true end
+  end
+  return false
+end
+
+return M

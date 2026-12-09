@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Daily statistics for daylog: reads ~/.daylog/<day>/ and prints JSON."""
+import argparse
+import glob
+import json
+import os
+import re
+import sys
+from datetime import date, datetime, timedelta
+
+IDLE_SECONDS = 300
+AWAY_MIN_SECONDS = 30 * 60
+WATER_GAP_MIN_SECONDS = 120 * 60
+BLOCK_MIN_SECONDS = 60
+MEALS = ("breakfast", "lunch", "dinner", "tea")
+COUNTED = ("water", "refill", "toilet")
+# tap kinds that each count as one drink of water; keep in sync with countsAsWater in config.lua
+WATER_KINDS = ("water", "refill")
+ACTIVITY_RESUME = ("focus", "idle_end", "unlock", "wake")
+# Transient UI surfaces (banners, Spotlight...) are not app switches.
+# Keep in sync with ignoredFocusBundles in ~/.hammerspoon/daylog/config.lua.
+IGNORED_BUNDLES = (
+    "com.apple.notificationcenterui", "com.apple.UserNotificationCenter",
+    "com.apple.controlcenter", "com.apple.Spotlight", "com.better365.menubar",
+)
+AWAY_PAIRS = (("idle_start", "idle_end"), ("lock", "unlock"), ("sleep", "wake"))
+
+
+def read_jsonl(path):
+    """Records (dicts with an integer 't'), sorted by t; bad lines skipped."""
+    out = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and isinstance(r.get("t"), (int, float)):
+                    out.append(r)
+    except OSError:
+        pass
+    out.sort(key=lambda r: r["t"])
+    return out
+
+
+def hhmm(t):
+    return datetime.fromtimestamp(t).strftime("%H:%M")
+
+
+def minutes(seconds):
+    return int(seconds / 60 + 0.5)
+
+
+def local_epoch(day, hour, minute=0):
+    y, m, d = map(int, day.split("-"))
+    return int(datetime(y, m, d, hour, minute).timestamp())
+
+
+def effective_taps(events):
+    undone = {r.get("target_ts") for r in events if r.get("type") == "undo"}
+    return [r for r in events if r.get("type") == "tap" and r.get("ts") not in undone]
+
+
+def compute_counts(taps):
+    counts = {k: sum(1 for r in taps if r.get("kind") == k) for k in COUNTED}
+    counts["water"] = sum(1 for r in taps if r.get("kind") in WATER_KINDS)
+    return counts
+
+
+def compute_meals(taps):
+    meals = {}
+    for k in MEALS:
+        first = next((r for r in taps if r.get("kind") == k), None)
+        meals[k] = hhmm(first["t"]) if first else None
+    return meals
+
+
+def compute_nap(taps, acts):
+    naps = [r for r in taps if r.get("kind") == "nap"]
+    start = next((r for r in naps if r.get("phase") == "start"), None)
+    if not start:
+        return None
+    end = next((r for r in naps if r.get("phase") == "end" and r["t"] > start["t"]), None)
+    inferred = end is None
+    if inferred:
+        end = next((r for r in acts if r["t"] > start["t"] and r.get("type") in ACTIVITY_RESUME), None)
+    return {
+        "start": hhmm(start["t"]),
+        "end": hhmm(end["t"]) if end else None,
+        "minutes": minutes(end["t"] - start["t"]) if end else None,
+        "inferred": inferred,
+    }
+
+
+def is_activity(r):
+    return r.get("type") in ACTIVITY_RESUME
+
+
+def is_ignored_focus(r):
+    return r.get("type") == "focus" and r.get("bundle") in IGNORED_BUNDLES
+
+
+def compute_work_start(acts):
+    """First activity-type record (focus, idle_end, unlock, wake), or None."""
+    return next((r["t"] for r in acts if is_activity(r)), None)
+
+
+def compute_work_end(acts):
+    """Epoch of the last activity-type record, or None. If the day ends inside
+    an away period still open (idle_start/lock/sleep with no closing record and
+    no activity after it), the end is that period's start (minus 300 s when it
+    began with idle_start)."""
+    activity = [r for r in acts if is_activity(r)]
+    if not activity:
+        return None
+    last = activity[-1]["t"]
+    opens = []
+    for begin, finish in AWAY_PAIRS:
+        start = None
+        for r in acts:
+            if r.get("type") == begin and start is None:
+                start = r
+            elif r.get("type") == finish and start is not None:
+                start = None
+        if start is not None and start["t"] > last:
+            opens.append(start)
+    if not opens:
+        return last
+    first = min(opens, key=lambda r: r["t"])
+    return first["t"] - IDLE_SECONDS if first["type"] == "idle_start" else first["t"]
+
+
+def away_periods(acts, until):
+    """Merged (start, end) away periods of any length; open ones end at until."""
+    periods = []
+    for begin, finish in AWAY_PAIRS:
+        start = None
+        for r in acts:
+            if r.get("type") == begin and start is None:
+                start = r["t"]
+            elif r.get("type") == finish and start is not None:
+                periods.append((start, r["t"]))
+                start = None
+        if start is not None and until > start:
+            periods.append((start, until))
+    periods.sort()
+    merged = []
+    for s, e in periods:
+        if merged and s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    return merged
+
+
+def compute_away_blocks(periods):
+    return [{"start": hhmm(s), "end": hhmm(e), "minutes": minutes(e - s)}
+            for s, e in periods if e - s >= AWAY_MIN_SECONDS]
+
+
+def active_seconds(start, end, periods):
+    total = end - start
+    for s, e in periods:
+        total -= max(0, min(e, end) - max(s, start))
+    return total
+
+
+def compute_water_gaps(taps, work_start, work_end, periods):
+    waters = [r["t"] for r in taps if r.get("kind") in WATER_KINDS]
+    points = []
+    if work_start is not None:
+        points.append(work_start)
+    points += waters
+    if work_end is not None:
+        points.append(work_end)
+    gaps = []
+    for a, b in zip(points, points[1:]):
+        if b <= a:
+            continue
+        act_s = active_seconds(a, b, periods)
+        if act_s >= WATER_GAP_MIN_SECONDS:
+            gaps.append({"start": hhmm(a), "end": hhmm(b), "minutes": minutes(act_s)})
+    return gaps
+
+
+def compute_app_blocks(acts, periods, work_end):
+    """The current (app, title) is set by each focus, even one inside an away
+    period; its time is split around away periods, so work resumes after them."""
+    segments = []
+    focuses = [r for r in acts if r.get("type") == "focus"]
+    for i, r in enumerate(focuses):
+        end = work_end if work_end is not None else r["t"]
+        if i + 1 < len(focuses):
+            end = min(end, focuses[i + 1]["t"])
+        pos = r["t"]
+        for ps, pe in periods:
+            if pe <= pos:
+                continue
+            if ps >= end:
+                break
+            if ps > pos:
+                segments.append([pos, ps, r.get("app", ""), r.get("title", "")])
+            pos = max(pos, pe)
+        if end > pos:
+            segments.append([pos, end, r.get("app", ""), r.get("title", "")])
+    merged = []
+    for seg in segments:
+        if merged and merged[-1][1] == seg[0] and merged[-1][2:] == seg[2:]:
+            merged[-1][1] = seg[1]
+        else:
+            merged.append(seg)
+    return [{"start": hhmm(s), "end": hhmm(e), "minutes": minutes(e - s), "app": app, "title": title}
+            for s, e, app, title in merged if e - s >= BLOCK_MIN_SECONDS]
+
+
+def compute_late_night(root, day):
+    prev = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+    folder = os.path.join(root, prev)
+    empty = {"last_activity": None, "counts_after_23": {k: None for k in COUNTED}}
+    if not os.path.isdir(folder):
+        return empty
+    cutoff = local_epoch(prev, 23)
+    acts = [r for r in read_jsonl(os.path.join(folder, "activity.jsonl")) if r["t"] >= cutoff and not is_ignored_focus(r)]
+    taps = [r for r in effective_taps(read_jsonl(os.path.join(folder, "events.jsonl"))) if r["t"] >= cutoff]
+    last = compute_work_end(acts)
+    return {"last_activity": hhmm(last) if last is not None else None,
+            "counts_after_23": compute_counts(taps)}
+
+
+def compute_screenshots(folder):
+    shots = []
+    for path in glob.glob(os.path.join(folder, "shots", "*.jpg")):
+        m = re.fullmatch(r"(\d\d)(\d\d)\.jpg", os.path.basename(path))
+        if m:
+            shots.append({"time": m.group(1) + ":" + m.group(2), "path": os.path.abspath(path)})
+    return sorted(shots, key=lambda s: s["time"])
+
+
+def build_stats(root, day, until):
+    """until: epoch seconds."""
+    folder = os.path.join(os.path.expanduser(root), day)
+    events = [r for r in read_jsonl(os.path.join(folder, "events.jsonl")) if r["t"] <= until]
+    acts = [r for r in read_jsonl(os.path.join(folder, "activity.jsonl"))
+            if r["t"] <= until and not is_ignored_focus(r)]
+    taps = effective_taps(events)
+    work_start = compute_work_start(acts)
+    work_end = compute_work_end(acts)
+    periods = away_periods(acts, until)
+    return {
+        "day": day,
+        "work_start": hhmm(work_start) if work_start is not None else None,
+        "work_end": hhmm(work_end) if work_end is not None else None,
+        "counts": compute_counts(taps),
+        "meals": compute_meals(taps),
+        "nap": compute_nap(taps, acts),
+        "away_blocks": compute_away_blocks(periods),
+        "water_gaps": compute_water_gaps(taps, work_start, work_end, periods),
+        "app_blocks": compute_app_blocks(acts, periods, work_end),
+        "late_night": compute_late_night(os.path.expanduser(root), day),
+        "screenshots": compute_screenshots(folder),
+    }
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser()
+    p.add_argument("--root", default="~/.daylog")
+    p.add_argument("--day", required=True)
+    p.add_argument("--until", help="ISO 8601 with offset; default now")
+    a = p.parse_args(argv)
+    try:
+        date.fromisoformat(a.day)
+        until = datetime.fromisoformat(a.until).timestamp() if a.until else datetime.now().timestamp()
+    except ValueError as e:
+        p.error("invalid --day/--until: %s" % e)
+    json.dump(build_stats(a.root, a.day, until), sys.stdout, ensure_ascii=False, indent=2)
+    sys.stdout.write("\n")
+
+
+if __name__ == "__main__":
+    main()

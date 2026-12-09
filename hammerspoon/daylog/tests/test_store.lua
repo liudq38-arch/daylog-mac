@@ -1,0 +1,88 @@
+-- store tests: run under tests/run.lua (uses globals test/eq/truthy)
+local core = require("daylog.core")
+local store = require("daylog.store")
+local config = require("daylog.config")
+
+local function mktemp()
+  local p = os.tmpname()
+  os.remove(p)
+  hs.fs.mkdir(p)
+  return p
+end
+
+local function exists(p) return hs.fs.attributes(p) ~= nil end
+
+local tmp = mktemp()
+store.setRoot(tmp)
+
+test("store: append twice then read", function()
+  local a = core.makeRecord(1000, { kind = "water" })
+  local b = core.makeRecord(2000, { kind = "meal" })
+  eq(store.append("2026-12-09", "events", a), true)
+  eq(store.append("2026-12-09", "events", b), true)
+  eq(store.read("2026-12-09", "events"), { a, b })
+end)
+
+test("store: read missing file returns empty", function()
+  eq(store.read("2026-01-01", "activity"), {})
+end)
+
+test("store: garbage lines skipped", function()
+  local day = "2026-12-10"
+  local a = core.makeRecord(3000, { kind = "toilet" })
+  store.append(day, "events", a)
+  local f = io.open(store.dayDir(day) .. "/events.jsonl", "a")
+  f:write("garbage{\n")
+  f:close()
+  local b = core.makeRecord(4000, { kind = "refill" })
+  store.append(day, "events", b)
+  eq(store.read(day, "events"), { a, b })
+end)
+
+test("store: append recreates deleted day folder", function()
+  local day = "2026-12-11"
+  store.append(day, "events", core.makeRecord(5000, { kind = "water" }))
+  os.execute("rm -rf '" .. tmp .. "/" .. day .. "'")
+  local r = core.makeRecord(6000, { kind = "meal" })
+  eq(store.append(day, "events", r), true)
+  truthy(exists(tmp .. "/" .. day .. "/shots"), "shots dir recreated")
+  eq(store.read(day, "events"), { r })
+end)
+
+test("store: append failure returns false, err without throwing", function()
+  store.setRoot("/dev/null/nope")
+  local ok, err = store.append("2026-12-09", "events", { a = 1 })
+  store.setRoot(tmp)
+  eq(ok, false)
+  truthy(err, "error message")
+end)
+
+test("store: cleanupShots removes old shots dirs only", function()
+  hs.fs.mkdir(tmp .. "/2026-12-01"); hs.fs.mkdir(tmp .. "/2026-12-01/shots")
+  hs.fs.mkdir(tmp .. "/2026-12-08"); hs.fs.mkdir(tmp .. "/2026-12-08/shots")
+  local f = io.open(tmp .. "/2026-12-01/shots/1200.jpg", "w"); f:write("x"); f:close()
+  f = io.open(tmp .. "/2026-12-01/events.jsonl", "w"); f:write("{}\n"); f:close()
+  local now = os.time({ year = 2026, month = 12, day = 9, hour = 12 })
+  local n = store.cleanupShots(now, 7)
+  truthy(n >= 1, "deleted count")
+  truthy(not exists(tmp .. "/2026-12-01/shots"), "old shots gone")
+  truthy(exists(tmp .. "/2026-12-01/events.jsonl"), "jsonl kept")
+  truthy(exists(tmp .. "/2026-12-08/shots"), "recent shots kept")
+end)
+
+test("store: cleanupShots count is exactly 1 in fresh root", function()
+  local t2 = mktemp()
+  store.setRoot(t2)
+  hs.fs.mkdir(t2 .. "/2026-12-01"); hs.fs.mkdir(t2 .. "/2026-12-01/shots")
+  hs.fs.mkdir(t2 .. "/2026-12-08"); hs.fs.mkdir(t2 .. "/2026-12-08/shots")
+  hs.fs.mkdir(t2 .. "/notes")
+  local now = os.time({ year = 2026, month = 12, day = 9, hour = 12 })
+  eq(store.cleanupShots(now, 7), 1)
+  store.setRoot(tmp)
+  os.execute("rm -rf '" .. t2 .. "'")
+end)
+
+test("store: cleanup test dir and restore default root", function()
+  os.execute("rm -rf '" .. tmp .. "'")
+  store.setRoot(config.root)
+end)
