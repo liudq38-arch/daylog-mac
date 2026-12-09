@@ -36,7 +36,8 @@ test("core.counts: undo removes a tap", function()
   local to = tap(T(9, 12), "toilet")
   local ev = { w1, w2, w3, to, undo(T(9, 13), w2.ts) }
   eq(core.counts(ev), { water = 2, refill = 0, toilet = 1, breakfast = 0, lunch = 0,
-    dinner = 0, tea = 0, nap = 0 })
+    dinner = 0, tea = 0, nap = 0, stand = 0, stretch = 0, exercise = 0, coffee = 0,
+    snack = 0, meds = 0, meeting = 0 })
 end)
 
 test("core.effectiveTaps: ignores non-taps and undone taps", function()
@@ -72,7 +73,8 @@ end
 test("core.counts: water twice and one nap start", function()
   local ev = { tap(T(9, 9), "water"), tap(T(9, 10), "water"), nap(T(9, 13), "start"), nap(T(9, 13, 40), "end") }
   eq(core.counts(ev), { water = 2, refill = 0, toilet = 0, breakfast = 0, lunch = 0,
-    dinner = 0, tea = 0, nap = 1 })
+    dinner = 0, tea = 0, nap = 1, stand = 0, stretch = 0, exercise = 0, coffee = 0,
+    snack = 0, meds = 0, meeting = 0 })
 end)
 
 test("core.onceDone: time of the effective tap, nil after undo", function()
@@ -198,4 +200,45 @@ test("core.lastWaterTap: refill counts, undone refill does not", function()
   eq(core.lastWaterTap({ w, r, undo(T(9, 31), r.ts) }), T(9, 9))
   eq(core.counts({ w, r, undo(T(9, 31), r.ts) }).water, 1)
   eq(core.lastWaterTap({}), nil)
+end)
+
+local function tapP(t, kind, phase)
+  return core.makeRecord(t, { type = "tap", kind = kind, phase = phase })
+end
+
+test("core.counts: new kinds present, toggle kinds count only starts", function()
+  local c = core.counts({})
+  eq(c.stand, 0)
+  eq(c.meds, 0)
+  eq(c.meeting, 0)
+  local ev = { tapP(T(9, 9), "exercise", "start"), tapP(T(9, 10), "exercise", "end"),
+    tapP(T(9, 11), "exercise", "start") }
+  eq(core.counts(ev).exercise, 2)
+end)
+
+test("core.toggleState: idle / running / undo of end", function()
+  eq({ core.toggleState({}, "meeting") }, { "idle" })
+  local s = tapP(T(9, 9), "meeting", "start")
+  eq({ core.toggleState({ s }, "meeting") }, { "running", T(9, 9) })
+  local e = tapP(T(9, 10), "meeting", "end")
+  eq({ core.toggleState({ s, e }, "meeting") }, { "idle" })
+  eq({ core.toggleState({ s, e, undo(T(9, 11), e.ts) }, "meeting") }, { "running", T(9, 9) })
+end)
+
+test("core.toggleActive: running within cap only", function()
+  local s = tapP(T(9, 9), "meeting", "start")
+  eq(core.toggleActive({ s }, "meeting", T(9, 11), 3 * 3600), true)
+  eq(core.toggleActive({ s }, "meeting", T(9, 12), 3 * 3600), false)
+  eq(core.toggleActive({}, "meeting", T(9, 11), 3 * 3600), false)
+end)
+
+test("core.lastBreak: reset taps and activity records", function()
+  local reset = { "stand", "toilet", "refill", "stretch", "exercise" }
+  local to = tap(T(9, 10), "toilet")
+  eq(core.lastBreak({ to }, { { type = "idle_end", t = T(9, 10, 30) } }, reset), T(9, 10, 30))
+  eq(core.lastBreak({ to }, {}, reset), T(9, 10))
+  eq(core.lastBreak({ tap(T(9, 10), "water") }, {}, reset), nil)
+  local st = tap(T(9, 10), "stand")
+  eq(core.lastBreak({ st, undo(T(9, 11), st.ts) }, {}, reset), nil)
+  eq(core.lastBreak({}, { { type = "focus", t = T(9, 10) } }, reset), nil)
 end)

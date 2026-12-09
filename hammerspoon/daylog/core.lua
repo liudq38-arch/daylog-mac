@@ -46,12 +46,19 @@ function M.waterTaps(events)
   return out
 end
 
+-- kinds counted by their "start" taps only (nap, and every config toggle kind)
+local function countsOnlyStart(kind)
+  if kind == "nap" then return true end
+  local k = config.kinds[kind]
+  return k ~= nil and k.toggle == true
+end
+
 -- per-kind counts; `water` also includes refills (config.countsAsWater), `refill` stays its own count
 function M.counts(events)
   local c = {}
   for _, k in ipairs(config.kindOrder) do c[k] = 0 end
   for _, e in ipairs(M.effectiveTaps(events)) do
-    if c[e.kind] and (e.kind ~= "nap" or e.phase == "start") then c[e.kind] = c[e.kind] + 1 end
+    if c[e.kind] and (not countsOnlyStart(e.kind) or e.phase == "start") then c[e.kind] = c[e.kind] + 1 end
   end
   c.water = #M.waterTaps(events)
   return c
@@ -99,6 +106,39 @@ function M.napState(events)
   if not startT then return "none" end
   if not endT then return "sleeping", startT end
   return "done", startT, endT
+end
+
+-- "idle" | "running", startT: running when the last effective tap of `kind` is a start
+function M.toggleState(events, kind)
+  local last
+  for _, e in ipairs(M.effectiveTaps(events)) do
+    if e.kind == kind and (not last or e.t >= last.t) then last = e end
+  end
+  if last and last.phase == "start" then return "running", last.t end
+  return "idle"
+end
+
+function M.toggleActive(events, kind, now, maxSeconds)
+  local state, startT = M.toggleState(events, kind)
+  return state == "running" and now - startT < maxSeconds
+end
+
+-- latest break from sitting: a tap of any kind in resetKinds, or an activity
+-- record showing the user came back (idle_end / unlock / wake). nil if none.
+function M.lastBreak(events, activityRecords, resetKinds)
+  local reset = {}
+  for _, k in ipairs(resetKinds or {}) do reset[k] = true end
+  local best
+  for _, e in ipairs(M.effectiveTaps(events)) do
+    if reset[e.kind] and (not best or e.t > best) then best = e.t end
+  end
+  for _, r in ipairs(activityRecords or {}) do
+    local ty = r.type
+    if (ty == "idle_end" or ty == "unlock" or ty == "wake") and r.t and (not best or r.t > best) then
+      best = r.t
+    end
+  end
+  return best
 end
 
 -- an activity-type record means the user is back at the computer

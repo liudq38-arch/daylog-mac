@@ -8,7 +8,7 @@ local M = {}
 local PAUSE_SECONDS = 3600
 
 -- module-level locals keep hs objects from being garbage-collected
-local menubar, hotkeys, refreshTimer, pauseTimer = nil, {}, nil, nil
+local menubar, hotkeys, refreshTimer, pauseTimer, chooser = nil, {}, nil, nil, nil
 local onTapCb = function() end
 local shotPaused = false
 local lastTap = nil -- { clock=, sec=, kind= } of the last accepted tap
@@ -43,8 +43,8 @@ end
 
 local function hhmm(t) return os.date("%H:%M", t) end
 
--- menu item text for a kind given today's events
-function M._menuTitle(kind, events)
+-- menu item text for a kind; withHint=false drops the hotkey suffix
+local function menuText(kind, events, withHint)
   local k = config.kinds[kind]
   local text
   if kind == "nap" then
@@ -52,16 +52,59 @@ function M._menuTitle(kind, events)
     if state == "none" then text = k.emoji .. " 开始午睡"
     elseif state == "sleeping" then text = k.emoji .. " 结束午睡"
     else text = k.emoji .. " " .. k.label .. " ✓ " .. hhmm(s) .. "–" .. hhmm(e) end
+  elseif k.toggle then
+    local state, startT = core.toggleState(events, kind)
+    if state == "running" then
+      text = k.emoji .. " 结束" .. k.label .. "（" .. hhmm(startT) .. " 开始）"
+    else
+      text = k.emoji .. " 开始" .. k.label
+    end
   elseif k.once and core.onceDone(events, kind) then
     text = k.emoji .. " " .. k.label .. " ✓ " .. hhmm(core.onceDone(events, kind))
   else
     text = k.emoji .. " " .. k.label
   end
-  return text .. "    " .. hotkeyHint(kind)
+  if withHint ~= false and k.hotkey then return text .. "    " .. hotkeyHint(kind) end
+  return text
+end
+
+function M._menuTitle(kind, events) return menuText(kind, events, true) end
+
+-- menu structure from config.menuLayout: { title, kind } | { title = "-" } | { title, menu = {...} }
+function M._menuItems(events)
+  local function item(kind) return { title = M._menuTitle(kind, events), kind = kind } end
+  local out = {}
+  for _, e in ipairs(config.menuLayout) do
+    if e == "-" then out[#out + 1] = { title = "-" }
+    elseif type(e) == "table" then
+      local sub = {}
+      for _, kind in ipairs(e.kinds) do sub[#sub + 1] = item(kind) end
+      out[#out + 1] = { title = e.label, menu = sub }
+    else out[#out + 1] = item(e) end
+  end
+  return out
+end
+
+-- quick picker rows for every kind, in kindOrder
+function M._pickerChoices(events)
+  local out = {}
+  for _, kind in ipairs(config.kindOrder) do
+    local k = config.kinds[kind]
+    out[#out + 1] = {
+      text = menuText(kind, events, false),
+      subText = (k.pinyin or "") .. (k.hotkey and ("  " .. hotkeyHint(kind)) or ""),
+      kind = kind,
+    }
+  end
+  return out
 end
 
 -- label of a tap record; nap taps read as start/end
 local function tapLabel(e)
+  local ck = config.kinds[e.kind]
+  if ck and ck.toggle then
+    if e.phase == "start" then return "开始" .. ck.label elseif e.phase == "end" then return "结束" .. ck.label end
+  end
   if e.kind == "nap" then
     if e.phase == "start" then return "开始午睡" elseif e.phase == "end" then return "结束午睡" end
   end
@@ -103,12 +146,27 @@ function M.isNapping()
   return ok and res
 end
 
+function M.inMeeting()
+  local ok, res = pcall(function()
+    return core.toggleActive(readEvents(), "meeting", os.time(), config.meetingMaxSeconds)
+  end)
+  return ok and res == true
+end
+
 function M.refresh()
   local ok, err = pcall(function()
     if menubar then local events = readEvents()
       menubar:setTitle(M._title(core.counts(events), core.napState(events) == "sleeping")) end
   end)
   if not ok then print("[daylog] ui refresh failed: " .. tostring(err)) end
+end
+
+function M._toggleEndMsg(label, startT, now)
+  local msg = label .. " " .. math.floor((now - startT) / 60 + 0.5) .. " 分钟"
+  if now - startT >= config.meetingMaxSeconds then
+    msg = msg .. "（超过 " .. math.floor(config.meetingMaxSeconds / 3600) .. " 小时，可能忘了结束）"
+  end
+  return msg
 end
 
 function M.tap(kind, via)
@@ -132,6 +190,15 @@ function M.tap(kind, via)
       rec.phase = "start"
       msg = "开始午睡 " .. hhmm(now)
     end
+  elseif k.toggle then
+    local state, startT = core.toggleState(events, kind)
+    if state == "running" then
+      rec.phase = "end"
+      msg = M._toggleEndMsg(k.label, startT, now)
+    else
+      rec.phase = "start"
+      msg = "开始" .. k.label .. " " .. hhmm(now)
+    end
   elseif k.once then
     local done = core.onceDone(events, kind)
     if done then
@@ -148,7 +215,7 @@ function M.tap(kind, via)
   end
   lastTap = { clock = clock, sec = now, kind = kind }
   hs.alert.show(msg, 1)
-  local cbOk, cbErr = pcall(onTapCb, kind)
+  local cbOk, cbErr = pcall(onTapCb, kind, rec.phase)
   if not cbOk then print("[daylog] onTap failed: " .. tostring(cbErr)) end
   M.refresh()
 end
@@ -183,16 +250,33 @@ local function setPaused(p)
   end) end
 end
 
+local function showPicker()
+  if not chooser then
+    chooser = hs.chooser.new(function(choice)
+      if choice and choice.kind then
+        local ok, err = pcall(M.tap, choice.kind, "picker")
+        if not ok then print("[daylog] picker tap failed: " .. tostring(err)) end
+      end
+    end)
+    chooser:searchSubText(true)
+  end
+  chooser:choices(M._pickerChoices(readEvents()))
+  chooser:show()
+end
+
 local function buildMenu()
   local events = readEvents()
   local menu = {}
-  for _, kind in ipairs(config.kindOrder) do
-    if kind == "breakfast" then menu[#menu + 1] = { title = "-" } end
-    menu[#menu + 1] = {
-      title = M._menuTitle(kind, events),
-      fn = function() M.tap(kind, "menu") end,
-    }
+  local function wire(items)
+    for _, it in ipairs(items) do
+      if it.kind then
+        local kind = it.kind
+        it.fn = function() M.tap(kind, "menu") end
+      elseif it.menu then wire(it.menu) end
+    end
+    return items
   end
+  for _, it in ipairs(wire(M._menuItems(events))) do menu[#menu + 1] = it end
   menu[#menu + 1] = { title = "-" }
   menu[#menu + 1] = { title = "撤销上一条", fn = M.undo }
   local recs = M._recordList(events)
@@ -221,9 +305,17 @@ function M.start(onTap)
   hotkeys = {}
   for _, kind in ipairs(config.kindOrder) do
     local k = config.kinds[kind]
-    hotkeys[#hotkeys + 1] = hs.hotkey.bind(config.hotkeyMods, k.hotkey, function()
-      local ok, err = pcall(M.tap, kind, "hotkey")
-      if not ok then print("[daylog] hotkey failed: " .. tostring(err)) end
+    if k.hotkey then
+      hotkeys[#hotkeys + 1] = hs.hotkey.bind(config.hotkeyMods, k.hotkey, function()
+        local ok, err = pcall(M.tap, kind, "hotkey")
+        if not ok then print("[daylog] hotkey failed: " .. tostring(err)) end
+      end)
+    end
+  end
+  if config.pickerHotkey then
+    hotkeys[#hotkeys + 1] = hs.hotkey.bind(config.hotkeyMods, config.pickerHotkey, function()
+      local ok, err = pcall(showPicker)
+      if not ok then print("[daylog] picker failed: " .. tostring(err)) end
     end)
   end
   if not menubar then menubar = hs.menubar.new() end

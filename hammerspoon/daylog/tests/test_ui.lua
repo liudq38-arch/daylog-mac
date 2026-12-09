@@ -75,3 +75,60 @@ test("ui title: 2 water + 1 refill shows water 3 and refill 1", function()
   }
   eq(ui._title(core.counts(ev)), "💧3 🚰1 🚻0 早–午–晚–茶–")
 end)
+
+test("ui menuTitle: new kinds, toggles, once without hint", function()
+  local core = require("daylog.core")
+  local t = os.time({ year = 2026, month = 12, day = 9, hour = 14, min = 5, sec = 0 })
+  local function tp(tt, kind, phase) return core.makeRecord(tt, { type = "tap", kind = kind, phase = phase }) end
+  eq(ui._menuTitle("stand", {}), "🧍 站立    ⌥9")
+  eq(ui._menuTitle("coffee", {}), "☕ 咖啡")
+  local m = os.time({ year = 2026, month = 12, day = 9, hour = 21, min = 5, sec = 0 })
+  eq(ui._menuTitle("meds", { tp(m, "meds") }), "💊 吃药 ✓ 21:05")
+  eq(ui._menuTitle("meeting", {}), "📞 开始开会")
+  eq(ui._menuTitle("exercise", {}), "🚶 开始运动")
+  local ev = { tp(t, "meeting", "start") }
+  eq(ui._menuTitle("meeting", ev), "📞 结束开会（14:05 开始）")
+  ev[#ev + 1] = tp(t + 600, "meeting", "end")
+  eq(ui._menuTitle("meeting", ev), "📞 开始开会")
+end)
+
+test("ui menuItems follows menuLayout", function()
+  local items = ui._menuItems({})
+  eq(items[4].kind, "stand")
+  eq(items[5].title, "-")
+  eq(items[6].title, "🍽 吃饭")
+  eq(#items[6].menu, 4)
+  eq(items[6].menu[1].kind, "breakfast")
+  eq(items[#items - 1].kind, "meeting")
+  eq(items[#items].kind, "nap")
+end)
+
+test("ui pickerChoices lists every kind with pinyin", function()
+  local ch = ui._pickerChoices({})
+  eq(#ch, 15)
+  local by = {}
+  for _, c in ipairs(ch) do by[c.kind] = c end
+  eq(by.coffee.text, "☕ 咖啡")
+  eq(by.coffee.subText, "kafei")
+  eq(by.water.subText, "heshui  ⌥1")
+  eq(by.nap.text, "😴 开始午睡")
+  eq(ch[1].kind, "water")
+end)
+
+test("ui recordList labels toggle taps", function()
+  local core = require("daylog.core")
+  local t = os.time({ year = 2026, month = 12, day = 9, hour = 14, min = 5, sec = 0 })
+  local ev = {
+    core.makeRecord(t, { type = "tap", kind = "meeting", phase = "start" }),
+    core.makeRecord(t + 3600, { type = "tap", kind = "meeting", phase = "end" }),
+    core.makeRecord(t + 7200, { type = "tap", kind = "coffee" }),
+  }
+  eq(ui._recordList(ev), { { text = "16:05 咖啡" }, { text = "15:05 结束开会" }, { text = "14:05 开始开会" } })
+end)
+
+
+test("ui toggleEndMsg flags forgotten sessions", function()
+  local t0 = 1000000
+  eq(ui._toggleEndMsg("开会", t0, t0 + 40 * 60), "开会 40 分钟")
+  eq(ui._toggleEndMsg("开会", t0, t0 + 185 * 60), "开会 185 分钟（超过 3 小时，可能忘了结束）")
+end)

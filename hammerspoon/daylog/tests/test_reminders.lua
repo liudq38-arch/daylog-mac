@@ -118,3 +118,80 @@ test("reminders: refill resets the water timer (interval 30)", function()
   ev[#ev + 1] = core.makeRecord(now - 19 * 60, { type = "undo", target_ts = ev[2].ts })
   truthy(has(reminders._dueKinds(opts(now, ev)), "water"), "undone refill does not reset")
 end)
+
+-- stand / meds / meeting gate
+local function act(t, ty) return core.makeRecord(t, { type = ty }) end
+local function stOpts(now, events, extra)
+  local o = opts(now, events, { firstActive = at(9, 0), activity = {} })
+  for k, v in pairs(extra or {}) do o[k] = v end
+  return o
+end
+
+test("reminders: stand due 50 min after first activity", function()
+  truthy(not has(reminders._dueKinds(stOpts(at(9, 49), {})), "stand"))
+  truthy(has(reminders._dueKinds(stOpts(at(9, 50), {})), "stand"))
+end)
+
+test("reminders: idle_end activity resets the stand timer", function()
+  local a = { act(at(9, 30), "idle_end") }
+  truthy(not has(reminders._dueKinds(stOpts(at(10, 10), {}, { activity = a })), "stand"))
+  truthy(has(reminders._dueKinds(stOpts(at(10, 20), {}, { activity = a })), "stand"))
+end)
+
+test("reminders: stand repeats every 20 min", function()
+  local ev = { rem(at(9, 50), "stand") }
+  truthy(not has(reminders._dueKinds(stOpts(at(10, 5), ev)), "stand"))
+  truthy(has(reminders._dueKinds(stOpts(at(10, 10), ev)), "stand"))
+end)
+
+test("reminders: stand held back 10 min after a toilet reminder", function()
+  local ev = { rem(at(9, 45), "toilet") }
+  truthy(not has(reminders._dueKinds(stOpts(at(9, 50), ev)), "stand"))
+  truthy(has(reminders._dueKinds(stOpts(at(9, 56), ev)), "stand"))
+end)
+
+test("reminders: stand not in the same round as a toilet reminder", function()
+  local now = at(15, 0)
+  local ev = { tap(now - 61 * 60, "water") }
+  local due = reminders._dueKinds(stOpts(now, ev))
+  truthy(has(due, "toilet"), "toilet due")
+  truthy(not has(due, "stand"), "stand suppressed")
+end)
+
+test("reminders: output order water, toilet, stand, lunch, dinner, meds", function()
+  local now = at(21, 0)
+  eq(reminders._dueKinds(stOpts(now, {}, { firstActive = at(19, 50) })),
+    { "water", "stand", "meds" })
+end)
+
+test("reminders: meds schedule", function()
+  local ev = { tap(at(20, 30), "stand"), tap(at(20, 30), "water") }
+  truthy(not has(reminders._dueKinds(stOpts(at(20, 59), ev)), "meds"))
+  truthy(has(reminders._dueKinds(stOpts(at(21, 0), ev)), "meds"))
+  local taken = { tap(at(20, 0), "meds") }
+  truthy(not has(reminders._dueKinds(stOpts(at(21, 0), taken)), "meds"), "already taken")
+  local sent = { rem(at(21, 0), "meds") }
+  truthy(not has(reminders._dueKinds(stOpts(at(21, 29), sent)), "meds"))
+  truthy(has(reminders._dueKinds(stOpts(at(21, 30), sent)), "meds"), "repeat")
+  sent[2] = rem(at(21, 30), "meds")
+  truthy(not has(reminders._dueKinds(stOpts(at(22, 0), sent)), "meds"), "only one repeat")
+  truthy(not has(reminders._dueKinds(stOpts(at(23, 1), {})), "meds"), "nothing at 23:01")
+end)
+
+test("reminders: inMeeting gives nothing", function()
+  local now = at(13, 0)
+  local ev = { tap(now - 61 * 60, "water") }
+  truthy(#reminders._dueKinds(opts(now, ev)) > 0, "baseline")
+  eq(reminders._dueKinds(opts(now, ev, { inMeeting = true })), {})
+end)
+
+local function sorted(l) local c = { table.unpack(l) }; table.sort(c); return c end
+
+test("reminders withdrawKinds", function()
+  eq(reminders._withdrawKinds("water", "start", {}), {})
+  eq(reminders._withdrawKinds("water", nil, { "water" }), { "water" })
+  eq(sorted(reminders._withdrawKinds("toilet", nil, { "toilet", "stand" })), { "stand", "toilet" })
+  eq(reminders._withdrawKinds("toilet", nil, { "stand" }), { "stand" })
+  eq(sorted(reminders._withdrawKinds("meeting", "start", { "water", "stand", "lunch" })), { "lunch", "stand", "water" })
+  eq(reminders._withdrawKinds("meeting", "end", { "water", "meeting" }), { "meeting" })
+end)

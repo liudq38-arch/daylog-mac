@@ -16,11 +16,18 @@ local TEXT = {
   toilet = "起来走走，去趟厕所 🚻",
   lunch  = "到饭点了，去吃饭吧 🍚",
   dinner = "到饭点了，去吃饭吧 🍚",
+  stand  = "坐太久了，站起来活动一下 🧍",
+  meds   = "记得吃药 💊",
 }
 
 local timer = nil
 local sentMem = {} -- kind -> list of epoch times sent this run (fallback if record write fails)
 local pending = {} -- kind -> hs.notify (kept so it isn't GC'd and can be withdrawn)
+
+local function has(list, v)
+  for _, x in ipairs(list) do if x == v then return true end end
+  return false
+end
 
 local function today() return core.dayKey(os.time(), config.dayStartHour) end
 
@@ -45,10 +52,10 @@ local function reminderTimes(o, kind)
   return out
 end
 
--- o = {now, events, active, napping, firstActive, cfg} -> list of kinds due now
+-- o = {now, events, activity, active, napping, inMeeting, firstActive, cfg} -> list of kinds due now
 function M._dueKinds(o)
   local out = {}
-  if o.napping or not o.active then return out end
+  if o.napping or o.inMeeting or not o.active then return out end
   local hours = o.cfg.remindHours
   if not core.inRemindHours(o.now, hours[1], hours[2]) then return out end
 
@@ -63,6 +70,25 @@ function M._dueKinds(o)
     }) then out[#out + 1] = kind end
   end
 
+  -- stand: never in the same round as a toilet reminder, nor soon after one
+  local standOk = not has(out, "toilet")
+  if standOk then
+    local lastToilet
+    for _, t in ipairs(reminderTimes(o, "toilet")) do
+      if not lastToilet or t > lastToilet then lastToilet = t end
+    end
+    if lastToilet and o.now - lastToilet < o.cfg.stand.afterToiletMin * 60 then standOk = false end
+  end
+  if standOk then
+    local last
+    for _, t in ipairs(reminderTimes(o, "stand")) do if not last or t > last then last = t end end
+    if core.intervalDue({
+      now = o.now, lastTap = core.lastBreak(o.events, o.activity, o.cfg.stand.resetKinds),
+      firstActive = o.firstActive, lastReminder = last,
+      interval = o.cfg.stand.interval, repeat_ = o.cfg.stand.repeat_,
+    }) then out[#out + 1] = "stand" end
+  end
+
   for _, slot in ipairs({ "lunch", "dinner" }) do
     local m = o.cfg.meals[slot]
     if m and not core.onceDone(o.events, slot) and o.now <= hhmmToday(o.now, m.at) + MEAL_CUTOFF_SECONDS
@@ -71,14 +97,41 @@ function M._dueKinds(o)
         sentTimes = reminderTimes(o, slot),
       }) then out[#out + 1] = slot end
   end
+
+  local md = o.cfg.meds
+  if md and not core.onceDone(o.events, "meds") and o.now <= hhmmToday(o.now, md.at) + MEAL_CUTOFF_SECONDS
+    and core.mealDue({ now = o.now, at = md.at, since = md.at, sentTimes = reminderTimes(o, "meds") }) then
+    out[#out + 1] = "meds"
+  end
   return out
 end
 
-function M.onTap(kind)
-  local n = pending[kind]
-  if n then
-    pcall(function() n:withdraw() end)
-    pending[kind] = nil
+function M._withdrawKinds(kind, phase, pendingKinds)
+  local isPending = {}
+  for _, k in ipairs(pendingKinds) do isPending[k] = true end
+  if kind == "meeting" and phase == "start" then
+    local out = {}
+    for _, k in ipairs(pendingKinds) do out[#out + 1] = k end
+    return out
+  end
+  local want = { kind }
+  for _, k in ipairs(config.stand and config.stand.resetKinds or {}) do
+    if k == kind then want[#want + 1] = "stand"; break end
+  end
+  local out, seen = {}, {}
+  for _, k in ipairs(want) do
+    if isPending[k] and not seen[k] then seen[k] = true; out[#out + 1] = k end
+  end
+  return out
+end
+
+function M.onTap(kind, phase)
+  local pk = {}
+  for k in pairs(pending) do pk[#pk + 1] = k end
+  for _, k in ipairs(M._withdrawKinds(kind, phase, pk)) do
+    local n = pending[k]
+    if n then pcall(function() n:withdraw() end) end
+    pending[k] = nil
   end
 end
 
@@ -114,7 +167,7 @@ local function check()
   end
   local o = {
     extraReminders = extra, now = now, events = store.read(today(), "events"), active = tracker.isActive(),
-    napping = ui.isNapping(), firstActive = tracker.firstActiveToday(), cfg = config,
+    napping = ui.isNapping(), inMeeting = ui.inMeeting(), activity = store.read(today(), "activity"), firstActive = tracker.firstActiveToday(), cfg = config,
   }
   for _, kind in ipairs(M._dueKinds(o)) do send(kind, now) end
 end

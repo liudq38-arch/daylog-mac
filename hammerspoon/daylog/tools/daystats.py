@@ -16,6 +16,12 @@ MEALS = ("breakfast", "lunch", "dinner", "tea")
 COUNTED = ("water", "refill", "toilet")
 # tap kinds that each count as one drink of water; keep in sync with countsAsWater in config.lua
 WATER_KINDS = ("water", "refill")
+# tap kinds that reset the sitting timer; keep in sync with config.stand.resetKinds in config.lua
+STAND_RESET_KINDS = ("stand", "toilet", "refill", "stretch", "exercise")
+EXTRA_COUNTED = ("stand", "stretch", "coffee", "snack")
+SESSION_KINDS = ("exercise", "meeting")
+LATE_COFFEE_HOUR = 16
+DAY_START_HOUR = 4
 ACTIVITY_RESUME = ("focus", "idle_end", "unlock", "wake")
 # Transient UI surfaces (banners, Spotlight...) are not app switches.
 # Keep in sync with ignoredFocusBundles in ~/.hammerspoon/daylog/config.lua.
@@ -91,6 +97,73 @@ def compute_nap(taps, acts):
         "minutes": minutes(end["t"] - start["t"]) if end else None,
         "inferred": inferred,
     }
+
+
+def compute_extra_counts(taps):
+    return {k: sum(1 for r in taps if r.get("kind") == k) for k in EXTRA_COUNTED}
+
+
+def compute_meds(taps):
+    first = next((r for r in taps if r.get("kind") == "meds"), None)
+    return hhmm(first["t"]) if first else None
+
+
+def compute_coffee_after_16(taps):
+    out = []
+    for r in taps:
+        if r.get("kind") != "coffee":
+            continue
+        h = datetime.fromtimestamp(r["t"]).hour
+        if h >= LATE_COFFEE_HOUR or h < DAY_START_HOUR:
+            out.append(hhmm(r["t"]))
+    return out
+
+
+def compute_sessions(taps, kind):
+    """Pair each phase=start with the next phase=end of the same kind."""
+    out = []
+    open_start = None
+
+    def close(end):
+        out.append({"start": hhmm(open_start["t"]),
+                    "end": hhmm(end["t"]) if end else None,
+                    "minutes": minutes(end["t"] - open_start["t"]) if end else None})
+
+    for r in taps:
+        if r.get("kind") != kind:
+            continue
+        if r.get("phase") == "start":
+            if open_start is not None:
+                close(None)
+            open_start = r
+        elif r.get("phase") == "end" and open_start is not None:
+            close(r)
+            open_start = None
+    if open_start is not None:
+        close(None)
+    return out
+
+
+def compute_longest_sitting(taps, acts, work_start, work_end, until):
+    """Longest stretch of [work_start, work_end] with away periods cut out and
+    split at every stand-reset tap; earliest wins ties."""
+    if work_start is None or work_end is None or work_end <= work_start:
+        return None
+    cuts = [(s, e) for s, e in away_periods(acts, until)]
+    cuts += [(r["t"], r["t"]) for r in taps if r.get("kind") in STAND_RESET_KINDS]
+    cuts.sort()
+    best = None
+    pos = work_start
+    for s, e in cuts + [(work_end, work_end)]:
+        s = min(s, work_end)
+        if s > pos and (best is None or s - pos > best[1] - best[0]):
+            best = (pos, s)
+        pos = max(pos, e)
+        if pos >= work_end:
+            break
+    if best is None:
+        return None
+    return {"start": hhmm(best[0]), "end": hhmm(best[1]), "minutes": minutes(best[1] - best[0])}
 
 
 def is_activity(r):
@@ -247,6 +320,7 @@ def build_stats(root, day, until):
     work_start = compute_work_start(acts)
     work_end = compute_work_end(acts)
     periods = away_periods(acts, until)
+    sessions = {k: compute_sessions(taps, k) for k in SESSION_KINDS}
     return {
         "day": day,
         "work_start": hhmm(work_start) if work_start is not None else None,
@@ -259,6 +333,13 @@ def build_stats(root, day, until):
         "app_blocks": compute_app_blocks(acts, periods, work_end),
         "late_night": compute_late_night(os.path.expanduser(root), day),
         "screenshots": compute_screenshots(folder),
+        "extra_counts": compute_extra_counts(taps),
+        "meds": compute_meds(taps),
+        "coffee_after_16": compute_coffee_after_16(taps),
+        "sessions": sessions,
+        "session_minutes": {k: sum(x["minutes"] for x in v if x["minutes"] is not None)
+                            for k, v in sessions.items()},
+        "longest_sitting": compute_longest_sitting(taps, acts, work_start, work_end, until),
     }
 
 

@@ -265,6 +265,66 @@ class TestLateNightShots(Base):
         self.assertEqual(s[0]["path"], os.path.join(os.path.abspath(d), "0915.jpg"))
 
 
+class TestNewActions(Base):
+    def test_none_of_new_taps(self):
+        self.write("events.jsonl", [tap(T(9, 0), "water")])
+        s = self.stats()
+        self.assertEqual(s["extra_counts"], {"stand": 0, "stretch": 0, "coffee": 0, "snack": 0})
+        self.assertIsNone(s["meds"])
+        self.assertEqual(s["coffee_after_16"], [])
+        self.assertEqual(s["sessions"], {"exercise": [], "meeting": []})
+        self.assertEqual(s["session_minutes"], {"exercise": 0, "meeting": 0})
+        self.assertIsNone(s["longest_sitting"])
+        self.assertEqual(s["counts"], {"water": 1, "refill": 0, "toilet": 0})
+        self.assertIn("late_night", s)
+
+    def test_extra_counts_and_meds(self):
+        a = tap(T(9, 0), "stand")
+        self.write("events.jsonl", [a, tap(T(9, 30), "stand"), tap(T(10, 0), "stretch"),
+                                    tap(T(11, 0), "snack"), tap(T(21, 5), "meds"), tap(T(21, 9), "meds"),
+                                    rec(T(9, 1), type="undo", target_ts=a["ts"])])
+        s = self.stats()
+        self.assertEqual(s["extra_counts"], {"stand": 1, "stretch": 1, "coffee": 0, "snack": 1})
+        self.assertEqual(s["meds"], "21:05")
+
+    def test_exercise_sessions(self):
+        self.write("events.jsonl", [tap(T(18, 0), "exercise", phase="start"), tap(T(18, 30), "exercise", phase="end"),
+                                    tap(T(20, 0), "exercise", phase="start")])
+        s = self.stats()
+        self.assertEqual(s["sessions"]["exercise"], [
+            {"start": "18:00", "end": "18:30", "minutes": 30},
+            {"start": "20:00", "end": None, "minutes": None}])
+        self.assertEqual(s["session_minutes"]["exercise"], 30)
+        self.assertEqual(s["sessions"]["meeting"], [])
+
+    def test_undone_meeting_end_is_open(self):
+        e = tap(T(15, 0), "meeting", phase="end")
+        self.write("events.jsonl", [tap(T(14, 0), "meeting", phase="start"), e,
+                                    rec(T(15, 1), type="undo", target_ts=e["ts"])])
+        s = self.stats()
+        self.assertEqual(s["sessions"]["meeting"], [{"start": "14:00", "end": None, "minutes": None}])
+        self.assertEqual(s["session_minutes"]["meeting"], 0)
+
+    def test_coffee_after_16(self):
+        self.write("events.jsonl", [tap(T(15, 59), "coffee"), tap(T(16, 30), "coffee"),
+                                    tap(T(2, 0, day="2026-12-10"), "coffee")])
+        s = self.stats(until=T(3, 0, day="2026-12-10"))
+        self.assertEqual(s["coffee_after_16"], ["16:30", "02:00"])
+        self.assertEqual(s["extra_counts"]["coffee"], 3)
+
+    def test_longest_sitting(self):
+        self.write("activity.jsonl", [focus(T(9, 0), "A"), act(T(11, 0), "lock"), act(T(11, 20), "unlock"),
+                                      focus(T(12, 0), "A")])
+        self.write("events.jsonl", [tap(T(10, 0), "toilet")])
+        self.assertEqual(self.stats()["longest_sitting"], {"start": "09:00", "end": "10:00", "minutes": 60})
+
+    def test_longest_sitting_no_reset(self):
+        self.write("activity.jsonl", [focus(T(9, 0), "A"), focus(T(10, 0), "B")])
+        s = self.stats()["longest_sitting"]
+        self.assertEqual(s["start"], "09:00")
+        self.assertEqual(s["end"], "10:00")
+
+
 class TestCli(Base):
     def test_cli(self):
         self.write("activity.jsonl", [focus(T(9, 0), "A")])
