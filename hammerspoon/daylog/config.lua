@@ -21,7 +21,7 @@ return {
     meds      = { label = "吃药",   emoji = "💊", once = true, pinyin = "chiyao" },
     meeting   = { label = "开会",   emoji = "📞", toggle = true, pinyin = "kaihui tonghua" },
   },
-  pickerHotkey = "0", -- opens the quick action picker (with hotkeyMods)
+  pickerHotkey = "`", -- the ~ key (left of 1); opens the quick action picker (with hotkeyMods)
   -- menu layout: kind key | "-" separator | { label, kinds } submenu
   menuLayout = {
     "water", "refill", "toilet", "stand", "-",
