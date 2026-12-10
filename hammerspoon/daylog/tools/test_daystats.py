@@ -131,10 +131,32 @@ class TestAway(Base):
             act(T(16, 0), "lock"), act(T(16, 10), "idle_start"), act(T(16, 40), "unlock"),
             act(T(16, 50), "idle_end"),
         ])
+        # idle_start is written 5 min after the last input, so its period starts 5 min earlier;
+        # 15:00 idle -> 14:55-15:20 is 25 min, under the 30 min threshold
         self.assertEqual(self.stats()["away_blocks"], [
-            {"start": "12:10", "end": "13:05", "minutes": 55},
+            {"start": "12:05", "end": "13:05", "minutes": 60},
             {"start": "16:00", "end": "16:50", "minutes": 50},
         ])
+
+    def test_idle_start_uses_recorded_idle_seconds(self):
+        self.write("activity.jsonl", [focus(T(9, 0), "A"),
+                                      rec(T(10, 0), type="idle_start", idle=420), act(T(11, 0), "idle_end")])
+        s = self.stats()
+        self.assertEqual(s["away_blocks"], [{"start": "09:53", "end": "11:00", "minutes": 67}])
+
+    def test_idle_start_bad_idle_falls_back_to_300(self):
+        for bad in (True, "420", -5, None):
+            self.write("activity.jsonl", [focus(T(9, 0), "A"),
+                                          rec(T(10, 0), type="idle_start", idle=bad), act(T(11, 0), "idle_end")])
+            self.assertEqual(self.stats()["away_blocks"][0]["start"], "09:55", bad)
+
+    def test_idle_backdate_stops_at_first_record_of_day(self):
+        self.write("activity.jsonl", [rec(T(4, 2), type="idle_start", idle=3000), act(T(5, 0), "idle_end")])
+        self.assertEqual(self.stats()["away_blocks"], [{"start": "04:02", "end": "05:00", "minutes": 58}])
+
+    def test_work_end_uses_recorded_idle(self):
+        self.write("activity.jsonl", [focus(T(9, 5), "A"), rec(T(10, 0), type="idle_start", idle=420)])
+        self.assertEqual(self.stats()["work_end"], "09:53")
 
     def test_open_period_runs_to_until(self):
         self.write("activity.jsonl", [focus(T(9, 0), "A"), act(T(10, 0), "sleep")])
@@ -161,7 +183,7 @@ class TestWaterGaps(Base):
         self.write("activity.jsonl", [focus(T(15, 0), "A"), act(T(16, 0), "idle_start"),
                                       act(T(16, 20), "idle_end"), focus(T(16, 20), "A")])
         gaps = [g for g in self.stats()["water_gaps"] if g["start"] == "15:00"]
-        self.assertEqual(gaps, [{"start": "15:00", "end": "17:30", "minutes": 130}])
+        self.assertEqual(gaps, [{"start": "15:00", "end": "17:30", "minutes": 125}])
 
     def test_edges_and_short_gaps(self):
         self.write("events.jsonl", [tap(T(9, 0), "water"), tap(T(10, 0), "water"),
@@ -203,7 +225,7 @@ class TestAppBlocks(Base):
             focus(T(9, 0), "Code", "a.py"), focus(T(9, 10), "Code", "a.py"),   # merge -> 9:00-9:20
             focus(T(9, 20), "Web", "x"), focus(T(9, 20, 30), "Code", ""),      # Web 30s and Code 30s dropped
             focus(T(9, 21), "Web", "x"),
-            act(T(9, 40), "idle_start"), act(T(9, 50), "idle_end"),            # short away still cuts
+            act(T(9, 40), "idle_start"), act(T(9, 50), "idle_end"),            # short away still cuts (from 9:35)
             focus(T(9, 50), "Web", "x"), focus(T(10, 0), "Web", "x"),
             act(T(10, 10), "lock"),
         ])
@@ -211,7 +233,7 @@ class TestAppBlocks(Base):
         blocks = self.stats()["app_blocks"]
         self.assertEqual(blocks, [
             {"start": "09:00", "end": "09:20", "minutes": 20, "app": "Code", "title": "a.py"},
-            {"start": "09:21", "end": "09:40", "minutes": 19, "app": "Web", "title": "x"},
+            {"start": "09:21", "end": "09:35", "minutes": 14, "app": "Web", "title": "x"},
             {"start": "09:50", "end": "10:10", "minutes": 20, "app": "Web", "title": "x"},
         ])
 
@@ -226,7 +248,7 @@ class TestAppBlocksResume(Base):
             act(T(11, 0), "idle_start"),
         ])
         self.assertEqual(self.stats()["app_blocks"], [
-            {"start": "09:00", "end": "09:30", "minutes": 30, "app": "Code", "title": "a.py"},
+            {"start": "09:00", "end": "09:25", "minutes": 25, "app": "Code", "title": "a.py"},
             {"start": "09:40", "end": "09:50", "minutes": 10, "app": "Code", "title": "a.py"},
             {"start": "09:50", "end": "10:00", "minutes": 10, "app": "Web", "title": "x"},
             {"start": "10:30", "end": "10:55", "minutes": 25, "app": "Mail", "title": "m"},

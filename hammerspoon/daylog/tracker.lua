@@ -173,7 +173,8 @@ local function checkIdle()
   local idle = hs.host.idleTime()
   if not idling and idle >= config.idleSeconds then
     idling = true
-    write({ type = "idle_start" })
+    -- idle = seconds since the last input, so the stats can date the period from then
+    write({ type = "idle_start", idle = math.floor(idle) })
   elseif idling and idle < config.idleSeconds then
     idling = false
     write({ type = "idle_end" })

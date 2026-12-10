@@ -182,8 +182,7 @@ def compute_work_start(acts):
 def compute_work_end(acts):
     """Epoch of the last activity-type record, or None. If the day ends inside
     an away period still open (idle_start/lock/sleep with no closing record and
-    no activity after it), the end is that period's start (minus 300 s when it
-    began with idle_start)."""
+    no activity after it), the end is that period's start (see away_start)."""
     activity = [r for r in acts if is_activity(r)]
     if not activity:
         return None
@@ -201,17 +200,33 @@ def compute_work_end(acts):
     if not opens:
         return last
     first = min(opens, key=lambda r: r["t"])
-    return first["t"] - IDLE_SECONDS if first["type"] == "idle_start" else first["t"]
+    return away_start(first, activity[0]["t"])
+
+
+def away_start(r, floor=None):
+    """When the user really left. idle_start is only written once input has
+    been idle for a while, so it is moved back by the idle seconds it recorded
+    (IDLE_SECONDS for older records), but not before floor."""
+    t = r["t"]
+    if r.get("type") != "idle_start":
+        return t
+    idle = r.get("idle")
+    if isinstance(idle, bool) or not isinstance(idle, (int, float)) or idle < 0:
+        idle = IDLE_SECONDS
+    start = t - int(idle)
+    return max(start, floor) if floor is not None else start
 
 
 def away_periods(acts, until):
-    """Merged (start, end) away periods of any length; open ones end at until."""
+    """Merged (start, end) away periods of any length; open ones end at until.
+    idle_start periods begin when input stopped, not before the day's first record."""
     periods = []
+    floor = acts[0]["t"] if acts else None
     for begin, finish in AWAY_PAIRS:
         start = None
         for r in acts:
             if r.get("type") == begin and start is None:
-                start = r["t"]
+                start = away_start(r, floor)
             elif r.get("type") == finish and start is not None:
                 periods.append((start, r["t"]))
                 start = None
