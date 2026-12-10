@@ -144,7 +144,7 @@ function M._shootNow()
     paused = ui.isShotPaused(),
     napping = ui.isNapping(),
     frontBundle = (function() local a = hs.application.frontmostApplication(); return a and a:bundleID() end)(),
-  }, config.excludedBundles)
+  }, config.shotExcludedBundles)
   if not ok then return end
   local img, nScreens
   if config.shotAllScreens then img, nScreens = snapshotAll() else img, nScreens = target:snapshot(), 1 end

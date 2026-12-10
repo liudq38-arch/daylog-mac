@@ -38,7 +38,8 @@ return {
   },
   napMaxSeconds = 3 * 3600, -- a nap with no end tap stops gating reminders after this
   meetingMaxSeconds = 3 * 3600, -- a meeting with no end tap stops gating reminders after this
-  excludedBundles = { "com.tencent.xinWeChat", "com.tencent.qq" },
+  excludedBundles = { "com.tencent.xinWeChat", "com.tencent.qq" }, -- window titles not recorded
+  shotExcludedBundles = {}, -- no screenshot while one of these is in front (WeChat/QQ allowed since 2026-12-10)
   idleSeconds = 300,
   shotIntervalMin = 10,
   shotMaxWidth = 1280, -- per screen

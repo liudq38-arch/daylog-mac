@@ -53,3 +53,8 @@ test("tracker stitchLayout: stacked screens order top to bottom", function()
   local order = tracker._stitchLayout({ { x = 0, y = 900, w = 1440, h = 900 }, { x = 0, y = -1080, w = 1920, h = 1080 } }, 1280)
   eq(order[1], 2); eq(order[2], 1)
 end)
+
+test("tracker shouldShoot: WeChat/QQ in front are shot with the default config", function()
+  eq((tracker._shouldShoot(st({ frontBundle = "com.tencent.xinWeChat" }), config.shotExcludedBundles)), true)
+  eq((tracker._shouldShoot(st({ frontBundle = "com.tencent.qq" }), config.shotExcludedBundles)), true)
+end)
