@@ -58,3 +58,14 @@ test("tracker shouldShoot: WeChat/QQ in front are shot with the default config",
   eq((tracker._shouldShoot(st({ frontBundle = "com.tencent.xinWeChat" }), config.shotExcludedBundles)), true)
   eq((tracker._shouldShoot(st({ frontBundle = "com.tencent.qq" }), config.shotExcludedBundles)), true)
 end)
+
+test("tracker firstActivity: earliest activity record, skipping away and ignored records", function()
+  local ign = config.ignoredFocusBundles
+  local recs = {
+    { type = "idle_start", t = 100 }, { type = "focus", bundle = "com.apple.Spotlight", t = 110 },
+    { type = "unlock", t = 120 }, { type = "focus", bundle = "com.google.Chrome", t = 130 },
+  }
+  eq(tracker._firstActivity(recs, ign), 120)
+  eq(tracker._firstActivity({ { type = "lock", t = 5 } }, ign), nil)
+  eq(tracker._firstActivity({}, ign), nil)
+end)

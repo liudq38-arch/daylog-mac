@@ -123,20 +123,15 @@ function M.toggleActive(events, kind, now, maxSeconds)
   return state == "running" and now - startT < maxSeconds
 end
 
--- latest break from sitting: a tap of any kind in resetKinds, or an activity
--- record showing the user came back (idle_end / unlock / wake). nil if none.
-function M.lastBreak(events, activityRecords, resetKinds)
+-- latest break from sitting: a tap of any kind in resetKinds, or nil if none.
+-- Coming back to the computer (idle_end / unlock / wake) does not count:
+-- only a tap says the user actually got up (2026-12-10).
+function M.lastBreak(events, resetKinds)
   local reset = {}
   for _, k in ipairs(resetKinds or {}) do reset[k] = true end
   local best
   for _, e in ipairs(M.effectiveTaps(events)) do
     if reset[e.kind] and (not best or e.t > best) then best = e.t end
-  end
-  for _, r in ipairs(activityRecords or {}) do
-    local ty = r.type
-    if (ty == "idle_end" or ty == "unlock" or ty == "wake") and r.t and (not best or r.t > best) then
-      best = r.t
-    end
   end
   return best
 end

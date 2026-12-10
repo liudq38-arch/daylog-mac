@@ -132,10 +132,15 @@ test("reminders: stand due 50 min after first activity", function()
   truthy(has(reminders._dueKinds(stOpts(at(9, 50), {})), "stand"))
 end)
 
-test("reminders: idle_end activity resets the stand timer", function()
-  local a = { act(at(9, 30), "idle_end") }
-  truthy(not has(reminders._dueKinds(stOpts(at(10, 10), {}, { activity = a })), "stand"))
-  truthy(has(reminders._dueKinds(stOpts(at(10, 20), {}, { activity = a })), "stand"))
+test("reminders: coming back (idle_end / unlock / wake) does not reset the stand timer", function()
+  local a = { act(at(9, 30), "idle_end"), act(at(9, 40), "unlock"), act(at(9, 45), "wake") }
+  truthy(has(reminders._dueKinds(stOpts(at(9, 50), {}, { activity = a })), "stand"))
+end)
+
+test("reminders: a reset tap restarts the stand timer", function()
+  local ev = { tap(at(9, 30), "stand") }
+  truthy(not has(reminders._dueKinds(stOpts(at(10, 19), ev)), "stand"))
+  truthy(has(reminders._dueKinds(stOpts(at(10, 20), ev)), "stand"))
 end)
 
 test("reminders: stand repeats every 20 min", function()

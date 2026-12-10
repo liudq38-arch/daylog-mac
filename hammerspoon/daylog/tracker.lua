@@ -29,8 +29,21 @@ local function write(fields)
   local rec = core.makeRecord(now, fields)
   local ok = store.append(day, "activity", rec)
   if ok and core.isActivityRecord(rec, config.ignoredFocusBundles)
-    and (not firstToday or firstToday.day ~= day) then firstToday = { day = day, t = now } end
+    and (not firstToday or firstToday.day ~= day) then
+    -- the cache is empty after a reload: look the day's first activity up in the
+    -- records (this one is already there) instead of taking this record's time
+    firstToday = nil
+    M.firstActiveToday()
+  end
   return ok
+end
+
+-- time of the first activity record in recs, or nil
+function M._firstActivity(recs, ignored)
+  for _, r in ipairs(recs) do
+    if r.t and core.isActivityRecord(r, ignored) then return r.t end
+  end
+  return nil
 end
 
 function M.isActive()
@@ -40,14 +53,9 @@ end
 function M.firstActiveToday()
   local day = today()
   if firstToday and firstToday.day == day then return firstToday.t end
-  local recs = store.read(day, "activity")
-  for _, r in ipairs(recs) do
-    if r.t and core.isActivityRecord(r, config.ignoredFocusBundles) then
-      firstToday = { day = day, t = r.t }
-      return r.t
-    end
-  end
-  return nil
+  local t = M._firstActivity(store.read(day, "activity"), config.ignoredFocusBundles)
+  if t then firstToday = { day = day, t = t } end
+  return t
 end
 
 -- Pure decision: state = {active, paused, napping, frontBundle}; -> ok, reason
