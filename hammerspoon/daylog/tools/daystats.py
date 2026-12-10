@@ -21,7 +21,11 @@ STAND_RESET_KINDS = ("stand", "toilet", "refill", "stretch", "exercise")
 # being away at least this long also ends a sitting stretch; keep in sync with stand.awayBreakMin in config.lua
 STAND_AWAY_BREAK_MIN = 15
 EXTRA_COUNTED = ("stand", "stretch", "coffee", "snack")
-SESSION_KINDS = ("exercise", "meeting")
+SESSION_KINDS = ("exercise", "meeting", "reading")
+# reading: at the computer without touching it, so idle inside it is not away.
+# An unfinished session counts this long at most; keep in sync with readingMaxSeconds in config.lua
+READING_MAX_SECONDS = 3 * 3600
+READING_APP = "看书"
 LATE_COFFEE_HOUR = 16
 DAY_START_HOUR = 4
 ACTIVITY_RESUME = ("focus", "idle_end", "unlock", "wake")
@@ -146,13 +150,13 @@ def compute_sessions(taps, kind):
     return out
 
 
-def compute_longest_sitting(taps, acts, work_start, work_end, until):
+def compute_longest_sitting(taps, periods, work_start, work_end):
     """Longest stretch of [work_start, work_end] with away periods of at least
     STAND_AWAY_BREAK_MIN cut out and split at every stand-reset tap; shorter
     away periods count as sitting. Earliest wins ties."""
     if work_start is None or work_end is None or work_end <= work_start:
         return None
-    cuts = [(s, e) for s, e in away_periods(acts, until) if e - s >= STAND_AWAY_BREAK_MIN * 60]
+    cuts = [(s, e) for s, e in periods if e - s >= STAND_AWAY_BREAK_MIN * 60]
     cuts += [(r["t"], r["t"]) for r in taps if r.get("kind") in STAND_RESET_KINDS]
     cuts.sort()
     best = None
@@ -275,9 +279,49 @@ def compute_water_gaps(taps, work_start, work_end, periods):
     return gaps
 
 
-def compute_app_blocks(acts, periods, work_end):
+def reading_intervals(taps, until):
+    """(start, end) epochs of reading sessions; an unfinished one ends at the
+    next start, until, or start + READING_MAX_SECONDS."""
+    out, open_t = [], None
+    for r in taps:
+        if r.get("kind") != "reading":
+            continue
+        if r.get("phase") == "start":
+            if open_t is not None:
+                out.append((open_t, min(r["t"], open_t + READING_MAX_SECONDS)))
+            open_t = r["t"]
+        elif r.get("phase") == "end" and open_t is not None:
+            out.append((open_t, r["t"]))
+            open_t = None
+    if open_t is not None:
+        out.append((open_t, min(until, open_t + READING_MAX_SECONDS)))
+    return [(s, e) for s, e in out if e > s]
+
+
+def subtract_intervals(periods, cover):
+    """Pieces of each (s, e) in periods not covered by any interval in cover."""
+    out = []
+    for s, e in periods:
+        pieces = [(s, e)]
+        for cs, ce in cover:
+            nxt = []
+            for ps, pe in pieces:
+                if ce <= ps or cs >= pe:
+                    nxt.append((ps, pe))
+                    continue
+                if cs > ps:
+                    nxt.append((ps, cs))
+                if ce < pe:
+                    nxt.append((ce, pe))
+            pieces = nxt
+        out += pieces
+    return sorted(out)
+
+
+def compute_app_blocks(acts, periods, work_end, reading=()):
     """The current (app, title) is set by each focus, even one inside an away
-    period; its time is split around away periods, so work resumes after them."""
+    period; its time is split around away periods, so work resumes after them.
+    Reading sessions replace whatever app was in front with READING_APP."""
     segments = []
     focuses = [r for r in acts if r.get("type") == "focus"]
     for i, r in enumerate(focuses):
@@ -295,6 +339,11 @@ def compute_app_blocks(acts, periods, work_end):
             pos = max(pos, pe)
         if end > pos:
             segments.append([pos, end, r.get("app", ""), r.get("title", "")])
+    if reading:
+        cut = []
+        for s, e, app, title in segments:
+            cut += [[ps, pe, app, title] for ps, pe in subtract_intervals([(s, e)], reading)]
+        segments = sorted(cut + [[s, e, READING_APP, ""] for s, e in reading])
     merged = []
     for seg in segments:
         if merged and merged[-1][1] == seg[0] and merged[-1][2:] == seg[2:]:
@@ -337,7 +386,12 @@ def build_stats(root, day, until):
     taps = effective_taps(events)
     work_start = compute_work_start(acts)
     work_end = compute_work_end(acts)
-    periods = away_periods(acts, until)
+    reading = reading_intervals(taps, until)
+    if reading:
+        first, last = reading[0][0], max(e for _, e in reading)
+        work_start = first if work_start is None else min(work_start, first)
+        work_end = last if work_end is None else max(work_end, last)
+    periods = subtract_intervals(away_periods(acts, until), reading)
     sessions = {k: compute_sessions(taps, k) for k in SESSION_KINDS}
     return {
         "day": day,
@@ -348,7 +402,7 @@ def build_stats(root, day, until):
         "nap": compute_nap(taps, acts),
         "away_blocks": compute_away_blocks(periods),
         "water_gaps": compute_water_gaps(taps, work_start, work_end, periods),
-        "app_blocks": compute_app_blocks(acts, periods, work_end),
+        "app_blocks": compute_app_blocks(acts, periods, work_end, reading),
         "late_night": compute_late_night(os.path.expanduser(root), day),
         "screenshots": compute_screenshots(folder),
         "extra_counts": compute_extra_counts(taps),
@@ -357,7 +411,7 @@ def build_stats(root, day, until):
         "sessions": sessions,
         "session_minutes": {k: sum(x["minutes"] for x in v if x["minutes"] is not None)
                             for k, v in sessions.items()},
-        "longest_sitting": compute_longest_sitting(taps, acts, work_start, work_end, until),
+        "longest_sitting": compute_longest_sitting(taps, periods, work_start, work_end),
     }
 
 

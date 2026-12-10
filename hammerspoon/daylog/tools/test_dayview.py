@@ -205,5 +205,20 @@ class PageTest(unittest.TestCase):
         self.assertEqual([n for n in os.listdir(self.sum) if n.endswith(".tmp")], [])
 
 
+class TestReadingOnPage(unittest.TestCase):
+    def test_kinds_match_config(self):
+        import re
+        cfg = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config.lua"), encoding="utf-8").read()
+        found = re.findall(r'(\w+)\s*=\s*\{ label = "([^"]+)",\s*emoji = "([^"]+)"', cfg)
+        self.assertGreater(len(found), 10)
+        for kind, label, emoji in found:
+            self.assertEqual(dayview.KINDS.get(kind), (emoji, label), kind)
+
+    def test_reading_time_in_body(self):
+        stats = {"sessions": {"reading": [{"start": "10:00", "end": "11:00", "minutes": 60}]},
+                 "session_minutes": {"reading": 60}}
+        self.assertIn("📖 看书 1 小时", dayview.render_body({"stats": stats}))
+
+
 if __name__ == "__main__":
     unittest.main()

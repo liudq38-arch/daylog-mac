@@ -33,6 +33,7 @@ KINDS = {
     "tea": ("🧋", "下午茶"), "nap": ("😴", "午睡"), "stand": ("🧍", "站立"),
     "stretch": ("🤸", "拉伸"), "exercise": ("🚶", "运动"), "coffee": ("☕", "咖啡"),
     "snack": ("🍪", "零食"), "meds": ("💊", "吃药"), "meeting": ("📞", "开会"),
+    "reading": ("📖", "看书"),
 }
 # ink colours for categories, in order; "other" is always the grey one
 INKS = ["#33558f", "#d4931c", "#2a877c", "#b13b5c", "#6b4d94", "#7b8a36"]
@@ -394,7 +395,7 @@ def render_body(m):
             small.append("%s %s %d 次" % (KINDS[k][0], KINDS[k][1], x[k]))
     if s.get("meds"):
         small.append("💊 吃药 %s" % s["meds"])
-    for k in ("exercise", "meeting"):
+    for k in ("exercise", "meeting", "reading"):
         sess = (s.get("sessions") or {}).get(k) or []
         if sess:
             done = (s.get("session_minutes") or {}).get(k) or 0

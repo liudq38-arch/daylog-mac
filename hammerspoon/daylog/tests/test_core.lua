@@ -37,7 +37,7 @@ test("core.counts: undo removes a tap", function()
   local ev = { w1, w2, w3, to, undo(T(9, 13), w2.ts) }
   eq(core.counts(ev), { water = 2, refill = 0, toilet = 1, breakfast = 0, lunch = 0,
     dinner = 0, tea = 0, nap = 0, stand = 0, stretch = 0, exercise = 0, coffee = 0,
-    snack = 0, meds = 0, meeting = 0 })
+    snack = 0, meds = 0, meeting = 0, reading = 0 })
 end)
 
 test("core.effectiveTaps: ignores non-taps and undone taps", function()
@@ -74,7 +74,7 @@ test("core.counts: water twice and one nap start", function()
   local ev = { tap(T(9, 9), "water"), tap(T(9, 10), "water"), nap(T(9, 13), "start"), nap(T(9, 13, 40), "end") }
   eq(core.counts(ev), { water = 2, refill = 0, toilet = 0, breakfast = 0, lunch = 0,
     dinner = 0, tea = 0, nap = 1, stand = 0, stretch = 0, exercise = 0, coffee = 0,
-    snack = 0, meds = 0, meeting = 0 })
+    snack = 0, meds = 0, meeting = 0, reading = 0 })
 end)
 
 test("core.onceDone: time of the effective tap, nil after undo", function()
@@ -262,4 +262,25 @@ test("core.lastAwayBreak: end of the last away period of at least minSeconds", f
   -- a period still open is not a break yet; a stray closing record is ignored
   eq(core.lastAwayBreak({ a(T(9, 9, 0), "unlock"), a(T(9, 9, 5), "lock") }, M15, 300), nil)
   eq(core.lastAwayBreak({}, M15, 300), nil)
+end)
+
+test("core.sessionIntervals: closed, open (to now) and capped sessions", function()
+  local H = 3 * 3600
+  eq(core.sessionIntervals({ tapP(T(9, 9, 0), "reading", "start"), tapP(T(9, 10, 0), "reading", "end") },
+    "reading", T(9, 12, 0), H), { { T(9, 9, 0), T(9, 10, 0) } })
+  eq(core.sessionIntervals({ tapP(T(9, 11, 0), "reading", "start") }, "reading", T(9, 11, 30), H),
+    { { T(9, 11, 0), T(9, 11, 30) } })
+  eq(core.sessionIntervals({ tapP(T(9, 8, 0), "reading", "start") }, "reading", T(9, 12, 0), H),
+    { { T(9, 8, 0), T(9, 11, 0) } })
+  local st = tapP(T(9, 9, 0), "reading", "start")
+  eq(core.sessionIntervals({ st, undo(T(9, 9, 1), st.ts) }, "reading", T(9, 10, 0), H), {})
+  eq(core.sessionIntervals({ tapP(T(9, 9, 0), "meeting", "start") }, "reading", T(9, 10, 0), H), {})
+end)
+
+test("core.lastAwayBreak: time inside `present` intervals is not away", function()
+  local function a(t, ty) return { type = ty, t = t } end
+  local acts = { a(T(9, 10, 0), "lock"), a(T(9, 11, 0), "unlock") }
+  eq(core.lastAwayBreak(acts, 15 * 60, 300, { { T(9, 10, 5), T(9, 10, 50) } }), nil)
+  eq(core.lastAwayBreak(acts, 15 * 60, 300, { { T(9, 10, 0), T(9, 10, 30) } }), T(9, 11, 0))
+  eq(core.lastAwayBreak(acts, 15 * 60, 300, {}), T(9, 11, 0))
 end)

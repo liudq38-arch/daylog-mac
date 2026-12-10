@@ -3,7 +3,7 @@ return {
   dayStartHour = 4,
   hotkeyMods = { "alt" }, -- change here to rebind all kind hotkeys (hint text follows)
   kindOrder = { "water", "refill", "toilet", "breakfast", "lunch", "dinner", "tea", "nap",
-    "stand", "stretch", "exercise", "coffee", "snack", "meds", "meeting" },
+    "stand", "stretch", "exercise", "coffee", "snack", "meds", "meeting", "reading" },
   kinds = {
     water     = { label = "喝水",   emoji = "💧", hotkey = "1", pinyin = "heshui" },
     refill    = { label = "接水",   emoji = "🚰", hotkey = "2", pinyin = "jieshui" },
@@ -20,6 +20,8 @@ return {
     snack     = { label = "零食",   emoji = "🍪", pinyin = "lingshi" },
     meds      = { label = "吃药",   emoji = "💊", once = true, pinyin = "chiyao" },
     meeting   = { label = "开会",   emoji = "📞", toggle = true, pinyin = "kaihui tonghua" },
+    -- at the computer without touching it: idle is not away, reminders keep coming (with sound)
+    reading   = { label = "看书",   emoji = "📖", toggle = true, pinyin = "kanshu yuedu" },
   },
   pickerHotkey = "`", -- the ~ key (left of 1); opens the quick action picker (with hotkeyMods)
   -- menu layout: kind key | "-" separator | { label, kinds } submenu
@@ -28,7 +30,7 @@ return {
     { label = "🍽 吃饭", kinds = { "breakfast", "lunch", "dinner", "tea" } },
     { label = "🏃 活动", kinds = { "stretch", "exercise" } },
     { label = "☕ 吃喝", kinds = { "coffee", "snack", "meds" } },
-    "meeting", "nap",
+    "meeting", "reading", "nap",
   },
   -- transient UI surfaces (banners, Spotlight...): never logged as app switches.
   -- Keep in sync with IGNORED_BUNDLES in tools/daystats.py.
@@ -38,6 +40,8 @@ return {
   },
   napMaxSeconds = 3 * 3600, -- a nap with no end tap stops gating reminders after this
   meetingMaxSeconds = 3 * 3600, -- a meeting with no end tap stops gating reminders after this
+  -- reading with no end tap stops counting after this; keep in sync with READING_MAX_SECONDS in tools/daystats.py
+  readingMaxSeconds = 3 * 3600,
   excludedBundles = { "com.tencent.xinWeChat", "com.tencent.qq" }, -- window titles not recorded
   shotExcludedBundles = {}, -- no screenshot while one of these is in front (WeChat/QQ allowed since 2026-12-10)
   idleSeconds = 300,

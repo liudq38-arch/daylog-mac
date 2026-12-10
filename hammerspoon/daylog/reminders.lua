@@ -56,15 +56,17 @@ end
 -- at least stand.awayBreakMin (a short lock or idle does not count)
 local function standBreak(o)
   local tapT = core.lastBreak(o.events, o.cfg.stand.resetKinds)
-  local awayT = core.lastAwayBreak(o.activity, (o.cfg.stand.awayBreakMin or 15) * 60, o.cfg.idleSeconds or 300)
+  local reading = core.sessionIntervals(o.events, "reading", o.now, o.cfg.readingMaxSeconds or 3 * 3600)
+  local awayT = core.lastAwayBreak(o.activity, (o.cfg.stand.awayBreakMin or 15) * 60, o.cfg.idleSeconds or 300, reading)
   if tapT and awayT then return math.max(tapT, awayT) end
   return tapT or awayT
 end
 
--- o = {now, events, activity, active, napping, inMeeting, firstActive, cfg} -> list of kinds due now
+-- o = {now, events, activity, active, reading, napping, inMeeting, firstActive, cfg} -> list of kinds due now
+-- reading: the user is at the computer without touching it, so idle does not hold reminders back
 function M._dueKinds(o)
   local out = {}
-  if o.napping or o.inMeeting or not o.active then return out end
+  if o.napping or o.inMeeting or not (o.active or o.reading) then return out end
   local hours = o.cfg.remindHours
   if not core.inRemindHours(o.now, hours[1], hours[2]) then return out end
 
@@ -134,7 +136,16 @@ function M._withdrawKinds(kind, phase, pendingKinds)
   return out
 end
 
+-- while reading, keep the display awake so banners can be seen
+local displayHeld = false
+local function holdDisplay(on)
+  if on == displayHeld then return end
+  displayHeld = on
+  hs.caffeinate.set("displayIdle", on, false)
+end
+
 function M.onTap(kind, phase)
+  if kind == "reading" and phase then pcall(holdDisplay, phase == "start") end
   local pk = {}
   for k in pairs(pending) do pk[#pk + 1] = k end
   for _, k in ipairs(M._withdrawKinds(kind, phase, pk)) do
@@ -144,7 +155,7 @@ function M.onTap(kind, phase)
   end
 end
 
-local function send(kind, now)
+local function send(kind, now, withSound)
   M.onTap(kind) -- replace any earlier banner of the same kind
   local n = hs.notify.new(function(note)
     if note:activationType() == hs.notify.activationTypes.actionButtonClicked then
@@ -154,6 +165,7 @@ local function send(kind, now)
   end, {
     title = "daylog", informativeText = TEXT[kind],
     actionButtonTitle = "记一下", hasActionButton = true, withdrawAfter = 0,
+    soundName = withSound and hs.notify.defaultNotificationSound or nil,
   })
   n:send()
   pending[kind] = n
@@ -167,6 +179,8 @@ end
 
 local function check()
   local now = os.time()
+  local reading = ui.isReading()
+  holdDisplay(reading)
   local extra = {}
   for kind, times in pairs(sentMem) do
     extra[kind] = {}
@@ -176,9 +190,9 @@ local function check()
   end
   local o = {
     extraReminders = extra, now = now, events = store.read(today(), "events"), active = tracker.isActive(),
-    napping = ui.isNapping(), inMeeting = ui.inMeeting(), activity = store.read(today(), "activity"), firstActive = tracker.firstActiveToday(), cfg = config,
+    reading = reading, napping = ui.isNapping(), inMeeting = ui.inMeeting(), activity = store.read(today(), "activity"), firstActive = tracker.firstActiveToday(), cfg = config,
   }
-  for _, kind in ipairs(M._dueKinds(o)) do send(kind, now) end
+  for _, kind in ipairs(M._dueKinds(o)) do send(kind, now, reading) end
 end
 
 function M.start()

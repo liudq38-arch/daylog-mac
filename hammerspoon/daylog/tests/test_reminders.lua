@@ -207,3 +207,22 @@ test("reminders withdrawKinds", function()
   eq(sorted(reminders._withdrawKinds("meeting", "start", { "water", "stand", "lunch" })), { "lunch", "stand", "water" })
   eq(reminders._withdrawKinds("meeting", "end", { "water", "meeting" }), { "meeting" })
 end)
+
+-- reading: sitting at the computer without touching it
+local function tapP(t, kind, phase) return core.makeRecord(t, { type = "tap", kind = kind, phase = phase }) end
+
+test("reminders: while reading, reminders still come though input is idle", function()
+  local ev = { tapP(at(9, 0), "reading", "start") }
+  local due = reminders._dueKinds(stOpts(at(9, 50), ev, { active = false, reading = true }))
+  truthy(has(due, "stand"), "stand")
+  truthy(has(due, "water"), "water")
+  eq(reminders._dueKinds(stOpts(at(9, 50), {}, { active = false, reading = false })), {})
+end)
+
+test("reminders: a long idle while reading does not count as getting up", function()
+  local ev = { tapP(at(9, 0), "reading", "start") }
+  local a = { act(at(9, 10), "idle_start"), act(at(9, 40), "idle_end") }
+  truthy(has(reminders._dueKinds(stOpts(at(9, 50), ev, { activity = a, reading = true })), "stand"))
+  -- the same idle without reading is a break
+  truthy(not has(reminders._dueKinds(stOpts(at(9, 50), {}, { activity = a })), "stand"))
+end)

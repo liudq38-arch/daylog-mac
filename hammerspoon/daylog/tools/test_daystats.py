@@ -294,8 +294,8 @@ class TestNewActions(Base):
         self.assertEqual(s["extra_counts"], {"stand": 0, "stretch": 0, "coffee": 0, "snack": 0})
         self.assertIsNone(s["meds"])
         self.assertEqual(s["coffee_after_16"], [])
-        self.assertEqual(s["sessions"], {"exercise": [], "meeting": []})
-        self.assertEqual(s["session_minutes"], {"exercise": 0, "meeting": 0})
+        self.assertEqual(s["sessions"], {"exercise": [], "meeting": [], "reading": []})
+        self.assertEqual(s["session_minutes"], {"exercise": 0, "meeting": 0, "reading": 0})
         self.assertIsNone(s["longest_sitting"])
         self.assertEqual(s["counts"], {"water": 1, "refill": 0, "toilet": 0})
         self.assertIn("late_night", s)
@@ -357,6 +357,33 @@ class TestNewActions(Base):
         s = self.stats()["longest_sitting"]
         self.assertEqual(s["start"], "09:00")
         self.assertEqual(s["end"], "10:00")
+
+
+class TestReading(Base):
+    def test_idle_while_reading_is_not_away(self):
+        self.write("events.jsonl", [tap(T(10, 0), "reading", phase="start"), tap(T(11, 0), "reading", phase="end")])
+        self.write("activity.jsonl", [focus(T(9, 0), "Code"), act(T(10, 10), "idle_start"), act(T(10, 55), "idle_end"),
+                                      focus(T(11, 0), "Code"), focus(T(11, 30), "Code")])
+        s = self.stats()
+        self.assertEqual(s["away_blocks"], [])
+        self.assertEqual(s["sessions"]["reading"], [{"start": "10:00", "end": "11:00", "minutes": 60}])
+        self.assertEqual(s["session_minutes"]["reading"], 60)
+        self.assertIn({"start": "10:00", "end": "11:00", "minutes": 60, "app": "看书", "title": ""}, s["app_blocks"])
+        self.assertEqual(s["longest_sitting"], {"start": "09:00", "end": "11:30", "minutes": 150})
+
+    def test_away_outside_reading_still_counts(self):
+        self.write("events.jsonl", [tap(T(10, 0), "reading", phase="start"), tap(T(10, 30), "reading", phase="end")])
+        self.write("activity.jsonl", [focus(T(9, 0), "Code"), act(T(10, 10), "idle_start"), act(T(11, 30), "idle_end"),
+                                      focus(T(11, 30), "Code"), focus(T(12, 0), "Code")])
+        s = self.stats()
+        self.assertEqual(s["away_blocks"], [{"start": "10:30", "end": "11:30", "minutes": 60}])
+
+    def test_reading_extends_work_end_and_open_session_is_capped(self):
+        self.write("events.jsonl", [tap(T(20, 0), "reading", phase="start")])
+        self.write("activity.jsonl", [focus(T(19, 0), "Code"), act(T(20, 5), "idle_start")])
+        s = self.stats(until=T(23, 59))
+        self.assertEqual(s["work_end"], "23:00")  # open session counts for 3 h at most
+        self.assertEqual(s["sessions"]["reading"], [{"start": "20:00", "end": None, "minutes": None}])
 
 
 class TestCli(Base):

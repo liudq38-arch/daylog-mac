@@ -137,11 +137,55 @@ end
 
 local AWAY_PAIRS = { { "idle_start", "idle_end" }, { "lock", "unlock" }, { "sleep", "wake" } }
 
+-- {start, end} of each start/end session of `kind` (effective taps only). An
+-- unfinished one ends at the next start, now, or start + maxSeconds, whichever
+-- comes first.
+function M.sessionIntervals(events, kind, now, maxSeconds)
+  local out, open = {}, nil
+  local function close(t)
+    local e = math.min(t, open + maxSeconds)
+    if e > open then out[#out + 1] = { open, e } end
+    open = nil
+  end
+  for _, e in ipairs(M.effectiveTaps(events)) do
+    if e.kind == kind and e.t then
+      if e.phase == "start" then
+        if open then close(e.t) end
+        open = e.t
+      elseif e.phase == "end" and open then
+        out[#out + 1] = { open, e.t }
+        open = nil
+      end
+    end
+  end
+  if open then close(now) end
+  return out
+end
+
+-- pieces of [s, e) not covered by any interval in cover (sorted or not)
+local function subtract(s, e, cover)
+  local pieces = { { s, e } }
+  for _, c in ipairs(cover or {}) do
+    local next_ = {}
+    for _, p in ipairs(pieces) do
+      if c[2] <= p[1] or c[1] >= p[2] then
+        next_[#next_ + 1] = p
+      else
+        if c[1] > p[1] then next_[#next_ + 1] = { p[1], c[1] } end
+        if c[2] < p[2] then next_[#next_ + 1] = { c[2], p[2] } end
+      end
+    end
+    pieces = next_
+  end
+  return pieces
+end
+
 -- End time of the latest closed away period (idle / lock / sleep, overlapping
--- ones merged) lasting at least minSeconds, or nil. idle_start is written once
--- input has been idle a while, so it is dated back by its `idle` field
--- (idleSeconds for records without one). Same rule as daystats.py.
-function M.lastAwayBreak(activity, minSeconds, idleSeconds)
+-- ones merged, time inside `present` intervals such as reading taken out)
+-- lasting at least minSeconds, or nil. idle_start is written once input has
+-- been idle a while, so it is dated back by its `idle` field (idleSeconds for
+-- records without one). Same rule as daystats.py.
+function M.lastAwayBreak(activity, minSeconds, idleSeconds, present)
   local periods = {}
   for _, pair in ipairs(AWAY_PAIRS) do
     local start
@@ -162,7 +206,10 @@ function M.lastAwayBreak(activity, minSeconds, idleSeconds)
   table.sort(periods, function(a, b) return a[1] < b[1] end)
   local best, cur
   local function close()
-    if cur and cur[2] - cur[1] >= minSeconds and (not best or cur[2] > best) then best = cur[2] end
+    if not cur then return end
+    for _, p in ipairs(subtract(cur[1], cur[2], present)) do
+      if p[2] - p[1] >= minSeconds and (not best or p[2] > best) then best = p[2] end
+    end
   end
   for _, p in ipairs(periods) do
     if cur and p[1] <= cur[2] then

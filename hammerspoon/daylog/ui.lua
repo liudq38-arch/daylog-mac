@@ -153,6 +153,13 @@ function M.inMeeting()
   return ok and res == true
 end
 
+function M.isReading()
+  local ok, res = pcall(function()
+    return core.toggleActive(readEvents(), "reading", os.time(), config.readingMaxSeconds)
+  end)
+  return ok and res == true
+end
+
 function M.refresh()
   local ok, err = pcall(function()
     if menubar then local events = readEvents()

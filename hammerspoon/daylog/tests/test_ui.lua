@@ -99,13 +99,15 @@ test("ui menuItems follows menuLayout", function()
   eq(items[6].title, "🍽 吃饭")
   eq(#items[6].menu, 4)
   eq(items[6].menu[1].kind, "breakfast")
-  eq(items[#items - 1].kind, "meeting")
+  eq(items[#items - 2].kind, "meeting")
+  eq(items[#items - 1].kind, "reading")
+  eq(items[#items - 1].title, "📖 开始看书")
   eq(items[#items].kind, "nap")
 end)
 
 test("ui pickerChoices lists every kind with pinyin", function()
   local ch = ui._pickerChoices({})
-  eq(#ch, 15)
+  eq(#ch, 16)
   local by = {}
   for _, c in ipairs(ch) do by[c.kind] = c end
   eq(by.coffee.text, "☕ 咖啡")
