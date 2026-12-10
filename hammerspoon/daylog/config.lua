@@ -61,4 +61,5 @@ return {
   summaryDir = os.getenv("HOME") .. "/Documents/每日记录",
   summaryNotifyAfter = "22:30", -- notify once when tonight's file is written after this
   python = "/usr/bin/python3", -- renders <day>.html with tools/dayview.py
+  viewRefreshMin = 2, -- re-render today's open page this often (taps re-render right away)
 }

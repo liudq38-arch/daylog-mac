@@ -188,6 +188,11 @@ class PageTest(unittest.TestCase):
         html = self.page()
         self.assertLess(html.index('alt="09:05 的截图"'), html.index('alt="00:30 的截图"'))
 
+    def test_only_todays_page_reloads_itself(self):
+        self.assertIn("location.reload()", self.page())          # now=23:00 on DAY
+        self.now = T(23, 0) + 86400                                # next day
+        self.assertNotIn("location.reload()", self.page())
+
     def test_empty_day(self):
         html = dayview.build_page(self.root, self.sum, "2026-11-30", now=self.now)
         self.assertIn("这一天还没有记录", html)

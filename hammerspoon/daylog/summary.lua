@@ -9,7 +9,7 @@ local M = {}
 
 local SETTINGS_KEY = "daylog.summaryNotified"
 
-local watcher, note = nil, nil -- module-level so they aren't garbage-collected
+local watcher, note, refreshTimer = nil, nil, nil -- module-level so they aren't garbage-collected
 local pending, renderTimer, tasks = {}, nil, {} -- tasks: keep running renders alive
 
 local DAY_PAT = "^%d%d%d%d%-%d%d%-%d%d$"
@@ -142,8 +142,21 @@ local function onChange(paths)
   if not ok then print("[daylog] summary notify failed: " .. tostring(err)) end
 end
 
+-- keep today's page current: called after each tap and on a timer. Only
+-- re-renders a page that already exists (i.e. one you've opened or the
+-- nightly task produced); the open browser tab reloads itself every minute.
+function M.refreshToday()
+  local day = today()
+  if hs.fs.attributes(M._htmlPath(config.summaryDir, day)) then renderLater(day) end
+end
+
 function M.start()
   if watcher then watcher:stop() end
+  if refreshTimer then refreshTimer:stop() end
+  refreshTimer = hs.timer.doEvery(config.viewRefreshMin * 60, function()
+    local ok, err = pcall(M.refreshToday)
+    if not ok then print("[daylog] refresh failed: " .. tostring(err)) end
+  end)
   hs.fs.mkdir(config.summaryDir)
   watcher = hs.pathwatcher.new(config.summaryDir, onChange):start()
   -- the "接着写" link in the HTML page: hammerspoon://daylog-edit?day=YYYY-MM-DD

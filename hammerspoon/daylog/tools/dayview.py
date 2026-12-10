@@ -241,7 +241,7 @@ def build_model(stats, taps, view, md, until_label):
     return {"stats": stats, "view": view, "legend": legend, "cells": cells, "rows": rows,
             "active": active, "diary": md_section(md, "我的日记"),
             "review": md_section(md, "复盘"), "has_md": bool(md),
-            "until": until_label}
+            "until": until_label, "live": False}
 
 
 # ---------- rendering ----------
@@ -617,6 +617,15 @@ document.addEventListener('keydown', e => { if(!dlg.open) return;
 """
 
 
+# today's page only: reload every minute to pick up the re-rendered file,
+# but not while a screenshot is open or the tab is in the background
+LIVE_JS = r"""
+setInterval(() => {
+  if (document.visibilityState === 'visible' && !dlg.open) location.reload();
+}, 60000);
+"""
+
+
 def render(m, edit_url, generated):
     s = m["stats"]
     d, wd = title_date(s["day"])
@@ -649,19 +658,21 @@ def render(m, edit_url, generated):
 </div>
 <section class="film"><h2>截图<span>{nshots} 张，左右滑动</span></h2><div class="strip">{shots}</div></section>
 <section class="lower"><h2>写给自己</h2>{notes}</section>
-<footer>生成于 {generated}</footer>
+<footer>生成于 {generated}{livenote}</footer>
 </main>
 <dialog aria-label="截图"><img alt=""><div class="lb-bar"><time></time>
 <button type="button" class="prev">上一张</button><button type="button" class="next">下一张</button>
 <button type="button" class="close">关闭</button></div></dialog>
 <script type="application/json" id="shots">{shots_json}</script>
-<script>{js}</script>
+<script>{js}{livejs}</script>
 </body></html>
 """.format(d=d, wd=wd, css=CSS, js=JS, when=when, headline=E(headline(m)), live=live,
            grid=render_grid(m, shot_list), legend=render_legend(m) or '<p class="empty">还没有记录。</p>',
            body=render_body(m), timeline=render_timeline(m) or '<p class="empty">还没有记录。</p>',
            nshots=len(shot_list), shots=render_shots(shot_list), notes=render_notes(m, edit_url),
-           generated=generated, shots_json=shots_json)
+           generated=generated, shots_json=shots_json,
+           livenote="。今天的页面每分钟自动刷新" if m["live"] else "",
+           livejs=LIVE_JS if m["live"] else "")
 
 
 # ---------- entry ----------
@@ -681,6 +692,7 @@ def build_page(root, summary_dir, day, now=None):
     md = read_text(os.path.join(summary_dir, day + ".md"))
     view = load_view(os.path.join(summary_dir, ".view", day + ".json"))
     m = build_model(stats, taps, view, md, datetime.fromtimestamp(until).strftime("%H:%M"))
+    m["live"] = now < day_end(day)
     edit_url = "hammerspoon://daylog-edit?day=" + day
     return render(m, edit_url, datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M"))
 
