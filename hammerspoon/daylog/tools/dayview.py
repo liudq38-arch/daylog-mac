@@ -557,9 +557,9 @@ button.cell{cursor:zoom-in}
 .tl time{font-family:var(--serif);color:var(--ink-2);white-space:nowrap}
 .film{margin-top:56px}
 .strip{display:flex;gap:10px;overflow-x:auto;padding-bottom:10px;scroll-snap-type:x proximity}
-.shot{flex:none;width:168px;scroll-snap-align:start}
+.shot{flex:none;scroll-snap-align:start}
 .shot{border:0;padding:0;background:none;cursor:zoom-in;text-align:left;color:var(--ink-2)}
-.shot img{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;border:1px solid var(--grid-soft);
+.shot img{display:block;height:108px;width:auto;max-width:none;min-width:150px;border:1px solid var(--grid-soft);
   border-radius:3px;background:var(--sheet)}
 .shot time{display:block;font:12px/1.8 var(--serif)}
 .notes{display:grid;grid-template-columns:1fr 1fr;gap:28px}

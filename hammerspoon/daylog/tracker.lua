@@ -90,6 +90,52 @@ local function targetScreen()
   return (fw and fw:screen()) or hs.screen.mainScreen()
 end
 
+-- Side-by-side layout for stitching several screens into one picture.
+-- frames: list of {x, y, w, h} screen frames (points). Screens go left to
+-- right by their position (then top to bottom), each scaled to width `w`.
+-- Returns order (indexes into frames), per-screen rects, total width, height.
+function M._stitchLayout(frames, w)
+  local order = {}
+  for i in ipairs(frames) do order[#order + 1] = i end
+  table.sort(order, function(a, b)
+    local fa, fb = frames[a], frames[b]
+    if fa.x ~= fb.x then return fa.x < fb.x end
+    return fa.y < fb.y
+  end)
+  local rects, height = {}, 0
+  for n, i in ipairs(order) do
+    local h = math.floor(w * frames[i].h / frames[i].w + 0.5)
+    rects[n] = { x = (n - 1) * w, y = 0, w = w, h = h }
+    if h > height then height = h end
+  end
+  return order, rects, #order * w, height
+end
+
+-- one image of every screen (or nil); a single screen is returned as-is
+local function snapshotAll()
+  local screens = hs.screen.allScreens()
+  if #screens <= 1 then
+    local s = screens[1] or targetScreen()
+    return s and s:snapshot(), 1
+  end
+  local frames, imgs = {}, {}
+  for i, s in ipairs(screens) do
+    frames[i] = s:fullFrame()
+    imgs[i] = s:snapshot()
+    if not imgs[i] then return nil end
+  end
+  local order, rects, W, H = M._stitchLayout(frames, config.shotMaxWidth)
+  local c = hs.canvas.new({ x = 0, y = 0, w = W, h = H })
+  c[1] = { type = "rectangle", action = "fill", fillColor = { white = 0.1 } }
+  for n, i in ipairs(order) do
+    c[n + 1] = { type = "image", image = imgs[i], imageScaling = "scaleToFit", frame = rects[n] }
+  end
+  local img = c:imageFromCanvas()
+  c:delete()
+  return img, #screens
+end
+M._snapshotAll = snapshotAll -- for manual checks
+
 function M._shootNow()
   local target = targetScreen()
   if not target then return end
@@ -100,7 +146,8 @@ function M._shootNow()
     frontBundle = (function() local a = hs.application.frontmostApplication(); return a and a:bundleID() end)(),
   }, config.excludedBundles)
   if not ok then return end
-  local img = target:snapshot()
+  local img, nScreens
+  if config.shotAllScreens then img, nScreens = snapshotAll() else img, nScreens = target:snapshot(), 1 end
   if not img then
     if not warnedSnapshot then
       warnedSnapshot = true
@@ -116,8 +163,9 @@ function M._shootNow()
   end
   -- NSImage:size() only changes point size; resample real pixels with sips
   local w = tonumber((hs.execute('/usr/bin/sips -g pixelWidth "' .. path .. '" 2>/dev/null | /usr/bin/awk \'/pixelWidth/{print $2}\'')))
-  if w and w > config.shotMaxWidth then
-    hs.execute('/usr/bin/sips --resampleWidth ' .. config.shotMaxWidth .. ' "' .. path .. '" >/dev/null 2>&1')
+  local maxW = config.shotMaxWidth * (nScreens or 1)
+  if w and w > maxW then
+    hs.execute('/usr/bin/sips --resampleWidth ' .. maxW .. ' "' .. path .. '" >/dev/null 2>&1')
   end
 end
 

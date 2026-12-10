@@ -36,3 +36,20 @@ test("config.ignoredFocusBundles lists the transient UI bundles", function()
   end
   eq(core.isExcluded("com.google.Chrome", config.ignoredFocusBundles), false)
 end)
+
+test("tracker stitchLayout: screens left to right, each scaled to the same width", function()
+  local frames = {
+    { x = 1440, y = -200, w = 1920, h = 1080 }, -- external, right of the laptop
+    { x = 0, y = 0, w = 1440, h = 900 },        -- laptop
+  }
+  local order, rects, W, H = tracker._stitchLayout(frames, 1280)
+  eq(order[1], 2); eq(order[2], 1)
+  eq(rects[1].x, 0); eq(rects[1].h, 800)
+  eq(rects[2].x, 1280); eq(rects[2].h, 720)
+  eq(W, 2560); eq(H, 800)
+end)
+
+test("tracker stitchLayout: stacked screens order top to bottom", function()
+  local order = tracker._stitchLayout({ { x = 0, y = 900, w = 1440, h = 900 }, { x = 0, y = -1080, w = 1920, h = 1080 } }, 1280)
+  eq(order[1], 2); eq(order[2], 1)
+end)

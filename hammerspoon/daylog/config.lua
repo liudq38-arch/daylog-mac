@@ -41,7 +41,8 @@ return {
   excludedBundles = { "com.tencent.xinWeChat", "com.tencent.qq" },
   idleSeconds = 300,
   shotIntervalMin = 10,
-  shotMaxWidth = 1280,
+  shotMaxWidth = 1280, -- per screen
+  shotAllScreens = true, -- with 2+ screens, put all of them side by side in one picture
   shotKeepDays = 7,
   -- tap kinds that each count as one drink of water (keep in sync with WATER_KINDS in tools/daystats.py)
   countsAsWater = { "water", "refill" },
