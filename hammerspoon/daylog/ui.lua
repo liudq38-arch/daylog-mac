@@ -291,6 +291,7 @@ local function buildMenu()
   menu[#menu + 1] = { title = "-" }
   local summary = require("daylog.summary")
   menu[#menu + 1] = { title = "📖 打开今天的小结", fn = summary.openToday }
+  menu[#menu + 1] = { title = "✏️ 写今天的日记", fn = summary.editToday }
   menu[#menu + 1] = { title = "📂 打开小结文件夹", fn = summary.openFolder }
   menu[#menu + 1] = { title = "打开数据文件夹", fn = function()
     local d = store.dayDir(today())

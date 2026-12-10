@@ -49,3 +49,22 @@ end)
 test("summary: path for a day", function()
   eq(summary._path(DIR, "2026-12-09"), DIR .. "/2026-12-09.md")
 end)
+
+test("summary: html path for a day", function()
+  eq(summary._htmlPath(DIR, "2026-12-09"), DIR .. "/2026-12-09.html")
+end)
+
+test("summary: re-render days whose md or sidecar changed", function()
+  local days = summary._daysToRender(DIR, {
+    DIR .. "/2026-12-09.md", DIR .. "/.view/2026-12-08.json", DIR .. "/2026-12-09.md",
+  })
+  eq(#days, 2); eq(days[1], "2026-12-08"); eq(days[2], "2026-12-09")
+end)
+
+test("summary: own html writes and unrelated files don't re-render", function()
+  eq(#summary._daysToRender(DIR, {
+    DIR .. "/2026-12-09.html", DIR .. "/.dayview-abc.tmp", DIR .. "/系统说明/2026-12-09.md",
+    DIR .. "/.view/notes.json", "/elsewhere/2026-12-09.md",
+  }), 0)
+  eq(#summary._daysToRender(DIR, nil), 0)
+end)
