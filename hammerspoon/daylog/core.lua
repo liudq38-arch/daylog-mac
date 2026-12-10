@@ -123,9 +123,8 @@ function M.toggleActive(events, kind, now, maxSeconds)
   return state == "running" and now - startT < maxSeconds
 end
 
--- latest break from sitting: a tap of any kind in resetKinds, or nil if none.
--- Coming back to the computer (idle_end / unlock / wake) does not count:
--- only a tap says the user actually got up (2026-12-10).
+-- latest reset tap (a tap of any kind in resetKinds), or nil if none.
+-- See lastAwayBreak for the other way a sitting stretch ends.
 function M.lastBreak(events, resetKinds)
   local reset = {}
   for _, k in ipairs(resetKinds or {}) do reset[k] = true end
@@ -133,6 +132,46 @@ function M.lastBreak(events, resetKinds)
   for _, e in ipairs(M.effectiveTaps(events)) do
     if reset[e.kind] and (not best or e.t > best) then best = e.t end
   end
+  return best
+end
+
+local AWAY_PAIRS = { { "idle_start", "idle_end" }, { "lock", "unlock" }, { "sleep", "wake" } }
+
+-- End time of the latest closed away period (idle / lock / sleep, overlapping
+-- ones merged) lasting at least minSeconds, or nil. idle_start is written once
+-- input has been idle a while, so it is dated back by its `idle` field
+-- (idleSeconds for records without one). Same rule as daystats.py.
+function M.lastAwayBreak(activity, minSeconds, idleSeconds)
+  local periods = {}
+  for _, pair in ipairs(AWAY_PAIRS) do
+    local start
+    for _, r in ipairs(activity or {}) do
+      if r.t and r.type == pair[1] and not start then
+        start = r.t
+        if r.type == "idle_start" then
+          local idle = r.idle
+          if type(idle) ~= "number" or idle < 0 then idle = idleSeconds end
+          start = r.t - math.floor(idle)
+        end
+      elseif r.t and r.type == pair[2] and start then
+        periods[#periods + 1] = { start, r.t }
+        start = nil
+      end
+    end
+  end
+  table.sort(periods, function(a, b) return a[1] < b[1] end)
+  local best, cur
+  local function close()
+    if cur and cur[2] - cur[1] >= minSeconds and (not best or cur[2] > best) then best = cur[2] end
+  end
+  for _, p in ipairs(periods) do
+    if cur and p[1] <= cur[2] then
+      if p[2] > cur[2] then cur[2] = p[2] end
+    else
+      close(); cur = { p[1], p[2] }
+    end
+  end
+  close()
   return best
 end
 

@@ -340,6 +340,18 @@ class TestNewActions(Base):
         self.write("events.jsonl", [tap(T(10, 0), "toilet")])
         self.assertEqual(self.stats()["longest_sitting"], {"start": "09:00", "end": "10:00", "minutes": 60})
 
+    def test_longest_sitting_short_away_does_not_split(self):
+        # a 5 min lock is not getting up (same rule as the stand reminder)
+        self.write("activity.jsonl", [focus(T(9, 0), "A"), act(T(9, 30), "lock"), act(T(9, 35), "unlock"),
+                                      focus(T(10, 30), "A")])
+        self.assertEqual(self.stats()["longest_sitting"], {"start": "09:00", "end": "10:30", "minutes": 90})
+
+    def test_longest_sitting_long_away_splits(self):
+        # idle 10:05 (dated back) to 10:25 is 20 min: a break
+        self.write("activity.jsonl", [focus(T(9, 0), "A"), act(T(10, 10), "idle_start"), act(T(10, 25), "idle_end"),
+                                      focus(T(10, 50), "A")])
+        self.assertEqual(self.stats()["longest_sitting"], {"start": "09:00", "end": "10:05", "minutes": 65})
+
     def test_longest_sitting_no_reset(self):
         self.write("activity.jsonl", [focus(T(9, 0), "A"), focus(T(10, 0), "B")])
         s = self.stats()["longest_sitting"]

@@ -18,6 +18,8 @@ COUNTED = ("water", "refill", "toilet")
 WATER_KINDS = ("water", "refill")
 # tap kinds that reset the sitting timer; keep in sync with config.stand.resetKinds in config.lua
 STAND_RESET_KINDS = ("stand", "toilet", "refill", "stretch", "exercise")
+# being away at least this long also ends a sitting stretch; keep in sync with stand.awayBreakMin in config.lua
+STAND_AWAY_BREAK_MIN = 15
 EXTRA_COUNTED = ("stand", "stretch", "coffee", "snack")
 SESSION_KINDS = ("exercise", "meeting")
 LATE_COFFEE_HOUR = 16
@@ -145,11 +147,12 @@ def compute_sessions(taps, kind):
 
 
 def compute_longest_sitting(taps, acts, work_start, work_end, until):
-    """Longest stretch of [work_start, work_end] with away periods cut out and
-    split at every stand-reset tap; earliest wins ties."""
+    """Longest stretch of [work_start, work_end] with away periods of at least
+    STAND_AWAY_BREAK_MIN cut out and split at every stand-reset tap; shorter
+    away periods count as sitting. Earliest wins ties."""
     if work_start is None or work_end is None or work_end <= work_start:
         return None
-    cuts = [(s, e) for s, e in away_periods(acts, until)]
+    cuts = [(s, e) for s, e in away_periods(acts, until) if e - s >= STAND_AWAY_BREAK_MIN * 60]
     cuts += [(r["t"], r["t"]) for r in taps if r.get("kind") in STAND_RESET_KINDS]
     cuts.sort()
     best = None

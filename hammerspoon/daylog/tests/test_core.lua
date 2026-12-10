@@ -241,3 +241,25 @@ test("core.lastBreak: only reset taps count", function()
   eq(core.lastBreak({ st, undo(T(9, 11), st.ts) }, reset), nil)
   eq(core.lastBreak({}, reset), nil)
 end)
+
+test("core.lastAwayBreak: end of the last away period of at least minSeconds", function()
+  local function a(t, ty, idle) return { type = ty, t = t, idle = idle } end
+  local M15 = 15 * 60
+  -- a 4 s lock is not a break
+  eq(core.lastAwayBreak({ a(T(9, 9, 0), "lock"), a(T(9, 9, 0, 4), "unlock") }, M15, 300), nil)
+  -- idle_start is dated back by its idle seconds: 9:15-9:30 is 15 min
+  eq(core.lastAwayBreak({ a(T(9, 9, 20), "idle_start", 300), a(T(9, 9, 30), "idle_end") }, M15, 300), T(9, 9, 30))
+  -- no idle field: back by the default; 9:16-9:30 is 14 min
+  eq(core.lastAwayBreak({ a(T(9, 9, 21), "idle_start"), a(T(9, 9, 30), "idle_end") }, M15, 300), nil)
+  -- overlapping lock and idle merge into one period
+  eq(core.lastAwayBreak({ a(T(9, 10, 0), "lock"), a(T(9, 10, 6), "idle_start", 360), a(T(9, 10, 10), "unlock"),
+    a(T(9, 10, 10), "idle_end"), a(T(9, 10, 12), "lock"), a(T(9, 10, 20), "unlock") }, M15, 300), nil)
+  eq(core.lastAwayBreak({ a(T(9, 10, 0), "lock"), a(T(9, 10, 6), "idle_start", 360), a(T(9, 10, 16), "unlock"),
+    a(T(9, 10, 16), "idle_end") }, M15, 300), T(9, 10, 16))
+  -- the latest qualifying one wins; a short one after it does not change that
+  eq(core.lastAwayBreak({ a(T(9, 12, 0), "sleep"), a(T(9, 13, 0), "wake"), a(T(9, 14, 0), "lock"), a(T(9, 14, 1), "unlock") },
+    M15, 300), T(9, 13, 0))
+  -- a period still open is not a break yet; a stray closing record is ignored
+  eq(core.lastAwayBreak({ a(T(9, 9, 0), "unlock"), a(T(9, 9, 5), "lock") }, M15, 300), nil)
+  eq(core.lastAwayBreak({}, M15, 300), nil)
+end)

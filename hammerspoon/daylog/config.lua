@@ -50,7 +50,10 @@ return {
   water  = { interval = 30,  repeat_ = 30 },
   toilet = { interval = 120, repeat_ = 30 },
   stand = { interval = 50, repeat_ = 20, resetKinds = { "stand", "toilet", "refill", "stretch", "exercise" },
-    afterToiletMin = 10 },
+    afterToiletMin = 10,
+    -- coming back after at least this long away (idle / lock / sleep) also counts as having got up;
+    -- keep in sync with STAND_AWAY_BREAK_MIN in tools/daystats.py
+    awayBreakMin = 15 },
   meds = { at = "21:00" },
   meals = {
     lunch  = { at = "12:00", since = "10:30" },

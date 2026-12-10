@@ -52,7 +52,16 @@ local function reminderTimes(o, kind)
   return out
 end
 
--- o = {now, events, active, napping, inMeeting, firstActive, cfg} -> list of kinds due now
+-- last time the user got up: a reset tap, or coming back from being away
+-- at least stand.awayBreakMin (a short lock or idle does not count)
+local function standBreak(o)
+  local tapT = core.lastBreak(o.events, o.cfg.stand.resetKinds)
+  local awayT = core.lastAwayBreak(o.activity, (o.cfg.stand.awayBreakMin or 15) * 60, o.cfg.idleSeconds or 300)
+  if tapT and awayT then return math.max(tapT, awayT) end
+  return tapT or awayT
+end
+
+-- o = {now, events, activity, active, napping, inMeeting, firstActive, cfg} -> list of kinds due now
 function M._dueKinds(o)
   local out = {}
   if o.napping or o.inMeeting or not o.active then return out end
@@ -83,7 +92,7 @@ function M._dueKinds(o)
     local last
     for _, t in ipairs(reminderTimes(o, "stand")) do if not last or t > last then last = t end end
     if core.intervalDue({
-      now = o.now, lastTap = core.lastBreak(o.events, o.cfg.stand.resetKinds),
+      now = o.now, lastTap = standBreak(o),
       firstActive = o.firstActive, lastReminder = last,
       interval = o.cfg.stand.interval, repeat_ = o.cfg.stand.repeat_,
     }) then out[#out + 1] = "stand" end
@@ -167,7 +176,7 @@ local function check()
   end
   local o = {
     extraReminders = extra, now = now, events = store.read(today(), "events"), active = tracker.isActive(),
-    napping = ui.isNapping(), inMeeting = ui.inMeeting(), firstActive = tracker.firstActiveToday(), cfg = config,
+    napping = ui.isNapping(), inMeeting = ui.inMeeting(), activity = store.read(today(), "activity"), firstActive = tracker.firstActiveToday(), cfg = config,
   }
   for _, kind in ipairs(M._dueKinds(o)) do send(kind, now) end
 end
